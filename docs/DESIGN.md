@@ -47,6 +47,10 @@ changes, because none of them has a size of its own.
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
+Dark glass is black glass: it darkens whatever is behind it, so that white text can be read there, and adds nothing of its own. Along
+its edge the colour behind shows with less taken from it, as light gathers in thick glass, but never whiter than it is. The line around it is lit from the top left. Real bending of the
+picture is not among the effects the compositor offers. Pills and panels cast no shadow; only menus and tips do, which lie over other things.
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 
@@ -210,6 +214,14 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+A program may show a window of its own when its icon is pointed at (`NIN_POPUPOPEN`). It is told at once, as some wait a second before they do, and our
+label only comes if no window has. Such programs look at where the window of the taskbar is to put theirs beside it, so ours lies where the bar is,
+invisible (`tray::stand`).
+
+Those that are not on the bar wait in a panel above it. That panel is the status island with more on it, not another page: its last row is painted by the
+same code, and the glass only uncovers what is above. An icon is dragged from one row to the other, or within one, and is shown where it would go
+(`State::tray_drag`). What the rows are, and what is remembered, is worked out in `core/tray.rs`.
+
 ## Limits and faces
 
 Plan limits are read, never asked for. `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
@@ -242,6 +254,22 @@ This happens once, at the first start, and the pins do not wait for it. How it w
 A bar that hides stays in sight for a few seconds after the start, so that it can be seen to have started.
 
 This copy never installs a version of the original over itself (`release::FORK`); it opens the page of the release instead.
+
+## Folders
+
+Arke is a separate program, and Smooth uses only what it offers to everybody: a message to its window, or `arke.exe --api` if it has none.
+`core/folders.rs` knows what to say, `platform/folders.rs` says it. Two seconds without an answer, eight if Arke has to start, and Explorer shows
+the folder instead. A folder opens in a tab of its own, so that no other one goes away for it.
+
+Arke can make itself the program Windows opens folders with, in the settings of the account. Two things follow:
+
+- A plain start of Explorer may lead to Arke. *Open Windows Explorer* therefore goes by the settings of the computer, where Arke is not. It opens at
+  This PC, because Arke leaves such windows alone, while it may take one that opens at a folder.
+- If Arke is deleted, folders open nowhere. So every start, and every folder that Arke did not open, looks for this (`mend`), and takes out what
+  Arke wrote, and only that. An update of Arke takes its file away for a moment, hence the second look.
+
+Choosing Explorer in the settings gives all of Windows back to it. Arke does that itself (`--quit`, then `--restore-explorer`), as it knows
+what was there before; only if that fails does Smooth clean up.
 
 ## Uninstalling
 

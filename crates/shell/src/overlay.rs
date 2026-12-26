@@ -61,6 +61,15 @@ pub fn panel_owner(w: &What) -> Option<Island> {
         _ => None,
     }
 }
+/// While one of these is open, the empty places of the bar are the bar's too: a click there closes it, and does not reach the
+/// window behind. Previews come and go by pointing, so they leave clicks alone.
+fn holds_the_bar(w: &What) -> bool {
+    matches!(w, What::Widget(_)) || panel_owner(w).is_some() && !matches!(w, What::Shot)
+}
+/// The whole row of the bar, from one side of the screen to the other.
+fn row(edge: Edge, w: f32, h: f32) -> Rect {
+    rect(0.0, if edge == Edge::Bottom { h - layout::STRIP } else { 0.0 }, w, layout::STRIP)
+}
 pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
@@ -353,6 +362,12 @@ impl Overlay {
         self.show_landing(st, motion, landing)?;
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
+        // What is at a side grows and shrinks away from it, so what is on that end stays where it is.
+        let side = |i| match layout::zone_of(st, i) {
+            Zone::Left => 0.0,
+            Zone::Middle => 0.5,
+            Zone::Right => 1.0,
+        };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
@@ -364,6 +379,7 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
+                    s.glass.set_anchor(side(*i), edge.1)?;
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
@@ -374,7 +390,6 @@ impl Overlay {
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
-                        s.glass.lift(0.0, motion.feedback())?;
                         // Panels lie above the other islands.
                         if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                             self.bars.Children()?.Remove(&c.visual)?;
@@ -387,7 +402,7 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let s = Surface::new(&cx, &self.style, size, &what, *r, (side(*i), edge.1))?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -555,6 +570,13 @@ impl Overlay {
         [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }
 
+    fn row_held(&self) -> bool {
+        self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).any(|s| holds_the_bar(&s.what))
+    }
+    /// Is this an empty place of the bar while something is open there?
+    pub fn on_the_row(&self, st: &State, x: f32, y: f32) -> bool {
+        self.row_held() && row(st.cfg.bar.edge, self.ctx.w, self.ctx.h).contains(x, y)
+    }
     /// Take clicks exactly where there is glass.
     fn mask(&mut self, st: &State) {
         let k = self.scale;
@@ -564,6 +586,10 @@ impl Overlay {
             let strip = (2.0 * k).round().max(2.0) as i32;
             let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
             v.push((0, y, self.m.w, y + strip, 0));
+        }
+        if self.row_held() {
+            let r = px(row(st.cfg.bar.edge, self.ctx.w, self.ctx.h), k);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
@@ -754,12 +780,6 @@ impl Overlay {
         }
         let _ = self.touch.at(x * self.scale, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 } else { 0.0 }, time);
     }
-    /// An island rises to meet the pointer.
-    pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| !up || matches!(s.what, What::Island(_))) else { return };
-        let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
-        let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
-    }
     /// Would something of this size show here, with the pointer there on the desktop?
     pub fn touches(&self, (w, h): (f32, f32), at: (i32, i32)) -> bool {
         // As it leans, it takes a little more.
@@ -912,6 +932,19 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
+    }
+    #[test]
+    fn an_open_panel_keeps_clicks_on_the_bar() {
+        for what in [What::Start, What::Home, What::Quick(Quick::Main), What::Quick(Quick::Icons), What::Widget(Island::Cpu)] {
+            assert!(holds_the_bar(&what), "{what:?}");
+        }
+        // At rest, and while only pointing at things, what is behind stays within reach.
+        for what in [What::Island(Island::Pill), What::Windows("a".into()), What::Shot, What::Tip("a".into())] {
+            assert!(!holds_the_bar(&what), "{what:?}");
+        }
+        assert_eq!(row(Edge::Bottom, 1920.0, 1080.0).bottom(), 1080.0);
+        assert!(row(Edge::Bottom, 1920.0, 1080.0).contains(700.0, 1079.0) && !row(Edge::Bottom, 1920.0, 1080.0).contains(700.0, 900.0));
+        assert!(row(Edge::Top, 1920.0, 1080.0).contains(700.0, 1.0));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

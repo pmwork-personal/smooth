@@ -2,6 +2,9 @@
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 
+> This is a personal version of [Smooth by fursonek](https://github.com/fursonek/smooth). [What is different here](docs/FORK.md).
+> The rest of this page is the original’s.
+
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program

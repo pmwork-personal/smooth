@@ -41,6 +41,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    /// Strongest at the edge of the glass and gone a little way in.
+    edge: CompositionNineGridBrush,
 }
 
 impl GlassStyle {
@@ -48,26 +50,45 @@ impl GlassStyle {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
-        layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
-        layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
-        nine.SetInsets(inset)?;
-        nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        let nine = |n: u32, inset: f32, px: Vec<u8>| -> Result<CompositionNineGridBrush> {
+            let layer = gfx.layer()?;
+            layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
+            layer.stretch()?;
+            let nine = gfx.compositor.CreateNineGridBrush()?;
+            nine.SetInsets(inset)?;
+            nine.SetSource(layer.brush())?;
+            Ok(nine)
+        };
+        let shadow = nine(n, inset, shadow_pixels(n, reach, corner, strength))?;
+        let m = (corner * 2.0) as u32 + 2;
+        let edge = nine(m, corner, edge_pixels(m, corner, (11.0 * scale).round()))?;
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, edge })
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+/// How far a point is outside a square of `n` pixels with round corners, after `reach` of them on every side.
+fn outside(n: u32, x: u32, y: u32, reach: f32, corner: f32) -> f32 {
     let half = n as f32 / 2.0;
     let edge = half - reach;
+    let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
+    let (qx, qy) = (px - edge + corner, py - edge + corner);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner
+}
+fn edge_pixels(n: u32, corner: f32, deep: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity((n * n * 4) as usize);
     for y in 0..n {
         for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
+            let a = (1.0 + outside(n, x, y, 0.0, corner).min(0.0) / deep).max(0.0).powi(2) * 0.7;
+            out.extend_from_slice(&[(a * 255.0).round() as u8; 4]);
+        }
+    }
+    out
+}
+fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let d = outside(n, x, y, reach, corner);
             // A wide soft fall-off plus a tight contact shadow.
             let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
             let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
@@ -92,6 +113,8 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    /// What is behind, brighter along the edge, as thick glass gathers light there.
+    edge: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -102,11 +125,13 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
+
+/// How strong the line around the glass is, from the top left to the bottom right.
+pub const RIM: [(f32, f32); 4] = [(0.0, 1.0), (0.35, 0.55), (0.65, 0.5), (1.0, 0.8)];
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
 
@@ -138,8 +163,10 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint] {
+        // Without a shadow around it, steps in the curves would show.
+        body.SetBorderMode(CompositionBorderMode::Soft)?;
+        let (backdrop, tint, edge) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        for v in [&backdrop, &tint, &edge] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -150,6 +177,7 @@ impl Glass {
 
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
+        rim.SetBorderMode(CompositionBorderMode::Soft)?;
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
@@ -170,6 +198,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            edge,
             shadow,
             rim,
             content,
@@ -178,12 +207,15 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
     }
 
+    /// Without a shadow: what belongs to the bar.
+    pub fn flat(&self) -> Result<()> {
+        self.shadow.SetIsVisible(false)
+    }
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
     /// without this the text underneath would shine through. Call it before `style`.
     pub fn over(&self) -> Result<()> {
@@ -203,21 +235,37 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
-        match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+        let behind: Option<CompositionBrush> = match &s.backdrop {
+            Backdrop::Live => c.CreateHostBackdropBrush().ok().and_then(|b| b.cast().ok()),
+            Backdrop::Wallpaper(b) => Some(b.clone()),
+            Backdrop::Solid => None,
+        };
+        self.edge.SetIsVisible(false)?;
+        match behind {
+            Some(behind) => {
+                // Raw blur washes colours out; put some life back. Dark glass is black glass: it darkens whatever is behind, so
+                // that white text can be read on it, and adds nothing of its own.
+                let src: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("behind"))?.cast()?;
+                let lively = |v| -> Result<IGraphicsEffectSource> { Effect::saturation(src.clone(), v).cast() };
+                let fx = if p.dark { Effect::gamma(lively(2.0)?, 0.46, 1.0) } else { lively(1.35)?.cast()? };
+                let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                brush.SetSourceParameter(h!("behind"), &behind)?;
+                self.backdrop.SetBrush(&brush)?;
+                if p.dark && matches!(s.backdrop, Backdrop::Live) {
+                    // Only an ornament: without it the glass is still glass. It is the colour behind, never whiter than that.
+                    let light = || -> Result<()> {
+                        let mask = CompositionEffectSourceParameter::Create(h!("mask"))?;
+                        let fx = Effect::masked(Effect::gamma(lively(2.0)?, 0.72, 1.0).cast()?, mask.cast()?);
+                        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                        brush.SetSourceParameter(h!("behind"), &behind)?;
+                        brush.SetSourceParameter(h!("mask"), &s.edge)?;
+                        self.edge.SetBrush(&brush)?;
+                        self.edge.SetIsVisible(true)
+                    };
+                    let _ = light();
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            None => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
@@ -247,11 +295,13 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
+        // Light falls on it from the top left, and leaves at the bottom right.
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+        for (at, v) in RIM {
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(p.rim.alpha(p.rim.a * v)))?)?;
+        }
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
         self.shadow.SetBrush(&s.shadow)?;
@@ -345,13 +395,6 @@ impl Glass {
         let r = self.target().rect;
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
-    }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
-        }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {

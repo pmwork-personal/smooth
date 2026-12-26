@@ -3,6 +3,7 @@ use super::bar::{battery_glyph, degrees, music_color, net_glyph, percent, sky_gl
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::{Edge, Zone};
 use smooth_core::date::countdown;
 use smooth_core::i18n::{capital, tr, weekday};
 use smooth_core::{rect, Rect};
@@ -11,7 +12,6 @@ use std::rc::Rc;
 
 const W: f32 = 400.0;
 const PAD: f32 = 16.0;
-const TRAY_COLS: usize = 8;
 /// The weather and the player, whole and in short.
 const CARD: f32 = 116.0;
 const LINE: f32 = 52.0;
@@ -42,10 +42,17 @@ pub(super) fn toggle_pin(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    // It keeps its identity, so it can glide from the bar to the panel and back.
+    let key = format!("tray:{}", ui.st.tray[i].pin_key);
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    s.pic = Some(key.clone());
+    let draw = match ui.st.icon(&format!("tray:{i}")) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(tray_label(ui.st, i)),
+    };
+    ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw, magnify: false });
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)
@@ -137,7 +144,8 @@ fn shares(st: &State, ctx: Ctx) -> Shares {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => shares(st, ctx).total,
-        Quick::Icons => PAD * 2.0 + 34.0 + tray(st).len().div_ceil(TRAY_COLS).max(1) as f32 * 42.0,
+        // As wide as the bar there, see `icons_size`.
+        Quick::Icons => 0.0,
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -150,13 +158,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
-        Quick::Icons => {
-            let mut a = a;
-            icons(ui, &mut a);
-            if tray(ui.st).is_empty() {
-                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
-            }
-        }
+        Quick::Icons => icons(ui),
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -182,7 +184,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(if ui.st.icons_back { Quick::Icons } else { Quick::Main })));
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
@@ -346,17 +348,74 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// Every notification icon, and the way to choose those on the bar.
-fn icons(ui: &mut Ui, a: &mut Rect) {
-    let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
-    let label = tr("Pin icons");
-    let width = ui.p.measure(label, 13.0, 600) + 40.0;
-    ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
-    ui.text(tr("In the background"), heading, 12.5, 600, ui.c.dim);
+/// The row of the bar in the panel with the notification icons, and the line between.
+const ROW: f32 = super::bar::H;
+const ICON: f32 = 36.0;
+/// The icons stand in columns with those on the bar.
+const COLUMN: f32 = 32.0;
+const SIDE: f32 = 6.0;
+/// How many fit next to each other in a panel of that width.
+pub fn icon_columns(w: f32) -> usize {
+    (((w - SIDE * 2.0) / COLUMN) as usize).max(1)
+}
+/// The icons that wait there: how many next to each other, and how many rows.
+pub fn icon_grid(st: &State, w: f32) -> (usize, usize) {
+    if let Some(d) = &st.tray_drag {
+        return (d.columns, d.rows);
+    }
+    let n = icon_columns(w);
+    (n, super::bar::tray_rows(st).0.len().div_ceil(n).max(1))
+}
+pub fn icons_size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx) -> (f32, f32) {
+    let w = super::bar::row_width(st, sh, ctx).max(280.0);
+    (w, PAD + 28.0 + 6.0 + icon_grid(st, w).1 as f32 * ICON + 8.0 + ROW)
+}
+/// Does a point at this height of that panel mean the bar?
+pub fn on_the_bar(st: &State, y: f32, h: f32) -> bool {
+    if st.cfg.bar.edge == Edge::Bottom {
+        y > h - ROW - 4.0
+    } else {
+        y < ROW + 4.0
+    }
+}
+/// The notification icons that are not on the bar, over the bar as it was. They are dragged from one to the other.
+fn icons(ui: &mut Ui) {
+    let (st, c, mut a) = (ui.st, ui.c, ui.p.area());
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let mut row = if bottom { a.cut_bottom(ROW) } else { a.cut_top(ROW) };
+    let line = rect(a.x, if bottom { a.bottom() - 0.5 } else { a.y - 0.5 }, a.w, 1.0);
+    ui.p.fill(line.inset(PAD, 0.0), 0.0, c.line);
+    let (columns, _) = icon_grid(st, a.w);
+    let mut a = a.inset(PAD, 0.0);
+    a.cut_top(if bottom { PAD } else { 8.0 });
+    let mut head = a.cut_top(28.0).inset(4.0, 0.0);
+    let hint = tr("Drag onto the bar to pin");
+    let width = ui.p.measure(hint, 11.5, 400) + 2.0;
+    if width + 130.0 < head.w {
+        ui.right(hint, head.cut_right(width), 11.5, 400, c.faint);
+    }
+    ui.text(tr("In the background"), head, 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for row in tray(ui.st).chunks(TRAY_COLS) {
-        for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-            tray_icon(ui, *i, r.center(38.0, 38.0));
+    let loose = super::bar::tray_rows(st).0;
+    if loose.is_empty() {
+        ui.center(if tray(st).is_empty() { tr("No tray icons") } else { tr("Everything is on the bar") }, rect(a.x, a.y, a.w, ICON), 13.0, 400, c.dim);
+    }
+    let icons = a;
+    // It stays where it was on the screen, also if the panel is wider.
+    let free = row.w - super::bar::row_width(st, ui.p.shared(), ui.ctx);
+    row.cut_left(match crate::layout::zone_of(st, smooth_core::config::Island::Status) {
+        Zone::Left => 0.0,
+        Zone::Middle => free / 2.0,
+        Zone::Right => free,
+    });
+    for (n, i) in loose.into_iter().enumerate() {
+        let r = rect(ui.p.area().x + SIDE + (n % columns) as f32 * COLUMN, icons.y + (n / columns) as f32 * ICON, COLUMN, ICON);
+        tray_icon(ui, i, r.center(32.0, 32.0));
+    }
+    super::bar::row(ui, row);
+    for s in &mut ui.out.spots {
+        if let Act::Tray(i) = s.act {
+            s.drag = st.tray.get(i).map(|t| t.pin_key.clone());
         }
     }
 }

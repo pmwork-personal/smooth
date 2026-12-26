@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Who shows folders. With `Arke`, Explorer does it wherever Arke is missing or does not answer.
+    Manager { Arke, Explorer }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -171,6 +175,7 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    pub folders: Manager,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -224,6 +229,8 @@ pub struct Bar {
     pub start_read: bool,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// The order of the others.
+    pub tray_order: Vec<String>,
     /// Show every notification icon on the bar as long as none is pinned.
     pub tray_all: bool,
 }
@@ -337,6 +344,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            folders: Manager::Arke,
         }
     }
 }
@@ -380,6 +388,7 @@ impl Default for Bar {
             start_folders: vec![],
             start_read: false,
             tray_pins: vec![],
+            tray_order: vec![],
             tray_all: true,
         }
     }

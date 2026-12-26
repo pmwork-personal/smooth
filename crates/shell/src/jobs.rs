@@ -70,6 +70,10 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// Arke was gone and Windows still opened folders with it. Explorer does now.
+    Mended,
+    /// Explorer was to open folders again; whether it does.
+    GaveBack(bool),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -336,6 +340,24 @@ pub fn recent(link: &Link) {
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+
+/// Folders open nowhere if Arke went away without a word.
+pub fn mend_folders(link: &Link) {
+    let link = link.clone();
+    thread("folders", move || {
+        if os::folders::mend() {
+            link.send(Msg::Mended);
+        }
+    });
+}
+pub fn give_back_folders(link: &Link) {
+    let link = link.clone();
+    thread("folders", move || {
+        if let Some(done) = os::folders::give_back() {
+            link.send(Msg::GaveBack(done));
+        }
+    });
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);

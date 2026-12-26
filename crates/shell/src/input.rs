@@ -41,6 +41,8 @@ pub enum Grab {
     App(String, isize),
     /// An island, and how far from its middle it is held.
     Island(Island, f32),
+    /// A notification icon on its way to or from the bar.
+    Tray(String, Slot, isize),
     /// Something pinned in Start on its way to another place there.
     Pin(String, Slot),
     /// A window hanging on the pointer by its picture.
@@ -140,6 +142,14 @@ impl App {
                         self.grab = Grab::Pin(id, slot);
                         self.drag_pin(n, x, y);
                     }
+                    (_, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Quick(Quick::Icons)) && *slot != Slot::Bar(Island::Apps) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Tray(key, slot, h);
+                        self.drag_tray(n, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -199,6 +209,7 @@ impl App {
                 self.drag_island(n, i, x - grip);
             }
             Grab::Pin(..) => self.drag_pin(n, x, y),
+            Grab::Tray(..) => self.drag_tray(n, x, y),
             Grab::Window => {}
         }
     }
@@ -261,9 +272,6 @@ impl App {
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
                 let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, None));
-                if let Slot::Bar(i) = slot {
-                    self.screens[k].lift(&self.st, i, false, self.motion);
-                }
                 if slot == Slot::Bar(Island::Apps) {
                     self.screens[k].magnify(None, self.motion);
                 }
@@ -271,9 +279,6 @@ impl App {
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
-            if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
-                self.screens[n].lift(&self.st, i, true, self.motion);
-            }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
@@ -297,7 +302,11 @@ impl App {
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        let rest = match (&spot, hit) {
+            (Some((Act::Tray(i), _)), Some((win, ..))) if self.point_out(win, *i) => 1300,
+            _ if calling => 1000,
+            _ => 450,
+        };
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -324,8 +333,26 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
+    /// Tell an icon that the pointer is on it. True if its program may open a window now, for which some take a second.
+    fn point_out(&mut self, win: isize, i: usize) -> bool {
+        use smooth_platform::tray;
+        let (Some(n), Some(icon)) = (self.index(win), self.st.tray.get(i).cloned()) else { return false };
+        let before = tray::windows(&icon).into_iter().filter(|w| !self.popups.0.contains(w)).collect();
+        tray::stand(self.screens[n].area(&self.st));
+        tray::point(&icon, self.last.0, self.last.1);
+        let may = icon.own_popup() && !self.popups.1.contains(&icon.pin_key);
+        self.pointed = Some((icon, before));
+        may
+    }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
+        if let Some((icon, before)) = self.pointed.take() {
+            // It came late, after our label. Next time we wait for it.
+            if self.popups.1.contains(&icon.pin_key) && smooth_platform::tray::windows(&icon).iter().any(|w| !before.contains(w)) {
+                self.popups.1.remove(&icon.pin_key);
+            }
+            smooth_platform::tray::leave(&icon, self.last.0, self.last.1);
+        }
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
         }
@@ -349,6 +376,14 @@ impl App {
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
+        }
+        // Our label is for icons that show nothing of their own.
+        if let Some((icon, before)) = self.pointed.as_ref().filter(|p| p.0.own_popup()) {
+            let new: Vec<isize> = smooth_platform::tray::windows(icon).into_iter().filter(|w| !before.contains(w)).collect();
+            if !new.is_empty() {
+                return self.popups.0.extend(new);
+            }
+            self.popups.1.insert(icon.pin_key.clone());
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
@@ -376,7 +411,14 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
-        let Some((slot, place)) = hit else { return };
+        let Some((slot, place)) = hit else {
+            if self.screens[n].on_the_row(&self.st, x, y) {
+                // Hold on to the button until it is let go, or the window behind would get that half of the click.
+                win::capture(Some(h));
+                self.close(true);
+            }
+            return;
+        };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -496,6 +538,7 @@ impl App {
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => self.drop_island(),
             Grab::Pin(id, slot) => self.drop_pin(n, &id, slot, x, y),
+            Grab::Tray(_, slot, _) => self.drop_tray(n, slot, true),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -528,6 +571,11 @@ impl App {
             Grab::Window => {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
+            }
+            Grab::Tray(_, slot, win) => {
+                if let Some(n) = self.index(win) {
+                    self.drop_tray(n, slot, false);
+                }
             }
             Grab::Pin(..) => {
                 self.shown.picker = None;
@@ -628,6 +676,43 @@ impl App {
         ))
     }
     /// Says next to the pointer what letting go would do.
+    /// The icon follows the pointer, and the others make room where it would go.
+    fn drag_tray(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Tray(key, slot, _) = &self.grab else { return };
+        let (key, slot, scale) = (key.clone(), *slot, self.screens[n].scale);
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let (lx, ly, w, h) = (x - s.rect.x, y - s.rect.y, s.rect.w, s.rect.h);
+        let to_bar = crate::views::on_the_bar(&self.st, ly, h);
+        let before = |r: &Rect| if to_bar { r.cx() < lx } else { r.bottom() <= ly || r.y <= ly && r.cx() < lx };
+        let others = s.page.out.spots.iter().filter(|p| p.drag.as_ref().is_some_and(|k| *k != key));
+        let at = others.filter(|p| crate::views::on_the_bar(&self.st, p.r.cy(), h) == to_bar && before(&p.r)).count();
+        let (columns, rows) = match &self.st.tray_drag {
+            Some(d) => (d.columns, d.rows),
+            // Room for one more, from the start.
+            None => (crate::views::icon_columns(w), crate::views::icon_grid(&self.st, w).1.max((crate::views::bar::tray_rows(&self.st).0.len() + 1).div_ceil(crate::views::icon_columns(w)))),
+        };
+        let now = Some(TrayDrag { key: key.clone(), to_bar, at, columns, rows });
+        if self.st.tray_drag != now {
+            self.st.tray_drag = now;
+            self.dirty |= topic::TRAY;
+        }
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| {
+            let key = format!("tray:{key}");
+            s.page.held = Some(key.clone());
+            s.page.carry_to(&key, lx, ly, scale)
+        });
+    }
+    /// Let go of it: it stays there, or goes back to where it was.
+    fn drop_tray(&mut self, n: usize, slot: Slot, keep: bool) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.page.held = None);
+        let (loose, pinned) = crate::views::bar::tray_rows(&self.st);
+        let keys = |v: Vec<usize>| -> Vec<String> { v.into_iter().map(|i| self.st.tray[i].pin_key.clone()).collect() };
+        let (loose, pinned) = (keys(loose), keys(pinned));
+        self.dirty |= topic::TRAY;
+        if self.st.tray_drag.take().is_some() && keep {
+            self.set(|c| smooth_core::tray::settle(&mut c.bar.tray_pins, &mut c.bar.tray_order, &mut c.bar.tray_all, &loose, &pinned));
+        }
+    }
     fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
         let Grab::Pin(id, slot) = &self.grab else { return };
         let (id, slot) = (id.clone(), *slot);

@@ -1,17 +1,18 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
-use crate::jobs;
+use crate::jobs::{self, Msg};
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::config::Manager;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, start, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, folders, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
 /// Where an action was started.
@@ -388,18 +389,28 @@ impl App {
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
+                let (arke, link) = (self.st.cfg.general.folders == Manager::Arke, self.link.clone());
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    if !folders::is(&u) {
+                        util::open(&u);
+                    } else if folders::open(&u, arke) {
+                        link.send(Msg::Mended);
+                    }
                 });
             }
             Act::Reveal(p) => {
                 self.expect();
                 self.close(false);
-                util::thread("open", move || util::reveal(&p));
+                let (arke, link) = (self.st.cfg.general.folders == Manager::Arke, self.link.clone());
+                util::thread("open", move || {
+                    if folders::reveal(&p, arke) {
+                        link.send(Msg::Mended);
+                    }
+                });
             }
             Act::Copy(t) => {
                 if self.copy(&t) {
@@ -446,6 +457,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::WindowsExplorer => {
+                self.expect();
+                self.close(false);
+                util::thread("open", folders::windows_explorer);
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();

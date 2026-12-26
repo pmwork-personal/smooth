@@ -325,10 +325,14 @@ impl Page {
         let k = cx.scale;
         let p = px(at, k);
         let sized = (p.w, p.h) != (self.size.w, self.size.h);
+        let mut moved = (0.0, 0.0);
         if sized {
-            self.size = p;
+            let was = std::mem::replace(&mut self.size, p);
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
+            // The page holds on to the anchor, so what is on it has moved by this much.
+            let (ax, ay) = glass.anchor();
+            moved = ((p.w - was.w) * ax, (p.h - was.h) * ay);
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
@@ -364,7 +368,7 @@ impl Page {
             _ => None,
         };
         self.parts(cx)?;
-        self.sprites(cx)?;
+        self.sprites(cx, moved)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
@@ -676,7 +680,7 @@ impl Page {
     }
 
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove.
-    fn sprites(&mut self, cx: &Cx) -> Result<()> {
+    fn sprites(&mut self, cx: &Cx, moved: (f32, f32)) -> Result<()> {
         let k = cx.scale;
         let kids = self.above.Children()?;
         let list = std::mem::take(&mut self.out.sprites);
@@ -733,11 +737,21 @@ impl Page {
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        let on = cx.motion.follow().filter(|_| !fresh);
+                        if moved == (0.0, 0.0) || on.is_none() {
+                            glide(holder, r.x, r.y, on)?;
+                        } else {
+                            // From where it is on the screen, not on the page.
+                            let old = px(live.sprite.r, k);
+                            go(holder, h!("Offset.X"), Some(old.x + moved.0), r.x, on, Duration::ZERO)?;
+                            go(holder, h!("Offset.Y"), Some(old.y + moved.1), r.y, on, Duration::ZERO)?;
+                        }
                     }
                     if fresh && !first {
-                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        // Not before the glass has got there.
+                        let after = if moved.1 > 0.0 { cx.motion.content_in() } else { Duration::ZERO };
+                        fade(holder, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), after)?;
                     }
                 }
             }
@@ -764,6 +778,17 @@ impl Page {
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
             glide(&l.0, ((x - s.r.w / 2.0) * k).round(), (s.r.y * k).round(), None)?;
+        }
+        Ok(())
+    }
+
+    /// The same for one that can go anywhere. It lies over the others.
+    pub fn carry_to(&self, key: &str, x: f32, y: f32, k: f32) -> Result<()> {
+        if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
+            let kids = self.above.Children()?;
+            kids.Remove(&l.0)?;
+            kids.InsertAtTop(&l.0)?;
+            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), ((y - s.r.h / 2.0) * k).round(), None)?;
         }
         Ok(())
     }
@@ -1039,6 +1064,10 @@ impl Surface {
         let glass = Glass::new(cx.gfx, overlay)?;
         if matches!(what, What::Menu(_)) {
             glass.over()?;
+        }
+        // Only what lies over other things casts one.
+        if !matches!(what, What::Menu(_) | What::Tip(_) | What::Carried(_)) {
+            glass.flat()?;
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;

@@ -1,0 +1,121 @@
+# This version of Smooth
+
+A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0 and goes
+its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
+
+[DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it. The
+README is still the original's, so where the two disagree, this page is right.
+
+## What is different
+
+### The bar
+
+- **Three zones.** Islands are dragged to the left, the middle or the right, and snap to the nearest. An outline shows where.
+- **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that.
+- **Status pill:** arrow, pinned tray icons, music, weather, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
+  gets less room on a narrow screen.
+- **Processor and memory** share an island, and **graphics card and its memory** have one.
+- The **apps** are as tall as the Start pill.
+- No island rises under the pointer, and none casts a shadow. App icons still grow.
+- While a panel is open, clicks on empty places of the bar belong to the bar. They close the panel and do not reach the window behind.
+
+### Panels
+
+One rule for all: **they grow out of their pill, what was clicked is shown whole, the rest in short, and the height stays the same.** Something that
+opens lies over its neighbours instead of making the panel taller, and it slides.
+
+| Clicked | Panel |
+|---|---|
+| Bell | A long list of notifications, one week of the calendar |
+| Time | The whole month over most of that list, and more of the day |
+| Weather | The forecast, over the brightness and the tiles. The player is one line |
+| Music | The whole player. The weather is one line |
+| Network and sound | The weather now, the player as one line, everything else |
+| Arrow | The tray icons that are not on the bar, over the bar itself |
+
+- The timer and *Focus* are under the calendar. *Do not disturb* and *Clear all* are above the notifications.
+- The arrow does not open another page: the status pill grows, and its last row stays where it was. Icons are dragged between the two rows to pin
+  them or take them down, and within a row to sort them.
+
+### Glass
+
+Black and see-through. It darkens whatever is behind it, adds no colour of its own, and is black over black. Along the edge the colour behind shows
+stronger, but never whiter than it is.
+
+### Windows
+
+- **Start folders** are read from Windows' own Start, once.
+- **Do not disturb** is the setting of Windows, not one of Smooth's own.
+- **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.
+- **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does.
+- **Covers** that belong to another video are not shown while a browser is late with the right one.
+- **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
+  menu of the time, always leads to the real one.
+- **Updates** open the page of the release. Installing the original would undo all of this.
+
+## Where it is in the code
+
+| What | Where |
+|---|---|
+| Folders of Start | `core/start.rs`, `platform/start.rs` |
+| Rows and order of the tray | `core/tray.rs`; dragging in `shell/input.rs` (`drag_tray`) |
+| Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`) |
+| Whose cover it is | `core/covers.rs` |
+| Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
+| Graphics card | `platform/gpu.rs` |
+| Do not disturb | `platform/quiet.rs` |
+| Zones | `Zone` in `core/config.rs`, `shell/layout.rs` |
+| What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
+| The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
+| Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
+
+Good to know before changing any of it:
+
+- A panel and its pill are one surface. If `views::flows` says so, the page is painted in place and only uncovered, as with the tray.
+- An island holds on to its side of the screen (`set_anchor`), so what is at that end does not move when the width changes.
+- The saturation effect takes at most 2. More is refused, and the light along the edge is then left out without a word.
+
+## Building
+
+With the `x86_64-pc-windows-gnullvm` toolchain, `.cargo/config.toml` links the runtime in. Without that the program needs `libunwind.dll` and ends
+silently where it is missing. The linker comes from llvm-mingw, whose `bin` has to be on the `PATH`.
+
+A running program cannot be overwritten, so release builds take turns:
+
+```
+cargo build --release                              target\release\smooth.exe
+cargo build --release --target-dir target/next     target\next\release\smooth.exe
+```
+
+Before a change is done:
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --target-dir target/lint -- -Dwarnings
+cargo test --workspace
+```
+
+Every text goes through `tr("…")` and has a line in `crates/core/src/pl.txt`.
+
+## Looking at it
+
+`smooth --render <view> out.png` paints a view without a window. Added here: `bar-apart`, `bar-long`, `home-day`, `home-timer`, `notes-many`, `media`,
+`start-folders`, `start-folder`, `tray-apart`, `tray-icons`, `tray-quick`, `menu-folders`.
+
+That shows no movement and no real glass. For those, [capture.rs](capture.rs) records what the compositor makes of a surface, frame by frame and
+without anything on screen. It is not part of the program; the top of the file says how to put it in for a while.
+
+Two traps with glass there: `CreateHostBackdropBrush` has nothing behind it, and `CreateBackdropBrush` also sees what the glass itself has already
+painted, so the edge looks darker than on a real screen. Give both layers a brush of the background picture instead.
+
+## The original
+
+The remote `upstream` is the original and is looked at regularly. Fixes come over by merging `upstream/main`. Clashes are most likely in the bar, Start,
+quick settings and the updater.
+
+## Open
+
+- The heading *In the background* and the hint *Drag onto the bar to pin* in the panel of the tray are to go.
+- Arke has not been tried with this version yet: opening folders, *Show in folder*, and going back to Explorer.
+- The files behind Start's search still come from the index of Windows. Everything would find more, and faster.
+- A copy of Arke in the look of this bar is planned, as a program of its own.

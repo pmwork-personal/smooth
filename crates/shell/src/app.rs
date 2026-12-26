@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, Manager, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -22,8 +22,8 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use smooth_platform::{audio, folders, keys, media, net, notify, power, taskbar, tray, util, wins};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -202,6 +202,10 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
+    /// The icon that was told of the pointer, and which windows its program had before.
+    pub pointed: Option<(tray::Icon, Vec<isize>)>,
+    /// Windows that came out of icons so far, and icons that could have shown one and did not.
+    pub popups: (HashSet<isize>, HashSet<String>),
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -302,6 +306,8 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             tray_click: None,
+            pointed: None,
+            popups: Default::default(),
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -333,6 +339,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        if !a.run.trial && !a.run.hands_off {
+            jobs::mend_folders(&a.link);
+        }
         if a.st.cfg.bar.start_read {
             a.welcome();
         } else {
@@ -989,6 +998,20 @@ impl App {
                 self.refresh_search();
                 self.dirty |= topic::APPS | topic::SEARCH;
             }
+            Msg::Mended => {
+                self.st.arke = folders::arke();
+                self.dirty |= topic::VIEW;
+                self.say(tr("Folders open in Explorer again"), tr("Arke is gone, but Windows still asked for it"));
+            }
+            Msg::GaveBack(done) => {
+                self.st.arke = folders::arke();
+                self.dirty |= topic::VIEW;
+                if done {
+                    self.say(tr("Folders open in Explorer again"), tr("Everywhere in Windows"));
+                } else {
+                    self.say(tr("That did not work"), tr("Switch off “Open folders in Arke” in Arke"));
+                }
+            }
             Msg::StartOpens => self.say(tr("Copying your folders from Windows"), tr("Its Start opens for a moment")),
             Msg::StartPins(None) => {
                 self.say(tr("That did not work"), tr("Windows does not tell what is pinned"));
@@ -1565,9 +1588,6 @@ impl App {
         });
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
-        if fresh {
-            self.st.icons_back = what == What::Quick(Quick::Tray) && self.panel() == Some(&What::Quick(Quick::Icons));
-        }
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.passing = None;
         self.shown.tip = None;
@@ -1660,6 +1680,7 @@ impl App {
                 }
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
+                self.st.arke = folders::arke();
             }
             _ => {}
         }
@@ -1845,9 +1866,17 @@ impl App {
         match e {
             tray::Event::Icons(v) => {
                 let mut icons = self.st.icons.borrow_mut();
+                // Some change their picture every second. The others keep theirs, and are not painted again.
+                let mut had = vec![];
+                for (i, t) in self.st.tray.iter().enumerate() {
+                    if let (Some(p), Some(Some(b))) = (&t.image, icons.get(&format!("tray:{i}"))) {
+                        had.push((p.clone(), b.clone()));
+                    }
+                }
                 icons.retain(|k, _| !k.starts_with("tray:"));
                 for (i, t) in v.iter().enumerate() {
-                    let b = t.image.as_ref().map(|p| Bitmap::new(p.w, p.h, p.bgra.clone()));
+                    let same = |p| had.iter().find(|h| std::sync::Arc::ptr_eq(&h.0, p)).map(|h| h.1.clone());
+                    let b = t.image.as_ref().map(|p| same(p).unwrap_or_else(|| Bitmap::new(p.w, p.h, p.bgra.clone())));
                     icons.insert(format!("tray:{i}"), b);
                 }
                 drop(icons);
@@ -2060,6 +2089,9 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if now.general.folders != was.general.folders && now.general.folders == Manager::Explorer && !self.run.hands_off {
+            jobs::give_back_folders(&self.link);
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();

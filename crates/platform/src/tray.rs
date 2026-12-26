@@ -25,9 +25,15 @@ pub struct Icon {
     pub hidden: bool,
     callback: u32,
     version: u32,
+    /// It wants the ordinary label, although it could show something of its own.
+    plain_tip: bool,
 }
 
 impl Icon {
+    /// Does it get to show something of its own when it is pointed at? Whether it does is up to its program.
+    pub fn own_popup(&self) -> bool {
+        self.version >= 4 && !self.plain_tip && self.callback != 0
+    }
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
@@ -143,6 +149,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
+                o.plain_tip = r.flags & NIF_SHOWTIP.0 != 0;
             }
             if r.flags & NIF_ICON.0 != 0 {
                 if let Some(p) = image(r.hicon) {
@@ -312,6 +319,61 @@ pub enum Click {
     Middle,
 }
 
+/// Say something to the owner of an icon, in the way of the version it asked for.
+fn send(i: &Icon, msg: u32, x: i32, y: i32) {
+    let modern = i.version >= 4;
+    let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
+    unsafe {
+        let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+    }
+}
+/// Say where the bar is, as `left, top, right, bottom`. Programs ask the window of the taskbar, to put theirs beside it. It
+/// stays invisible.
+pub fn stand((l, t, r, b): (i32, i32, i32, i32)) {
+    let h = WINDOW.load(Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = SetWindowPos(hwnd(h), None, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+/// The pointer has come to an icon. Programs may bring their labels up to date now, or open a window of their own.
+pub fn point(i: &Icon, x: i32, y: i32) {
+    if i.callback == 0 {
+        return;
+    }
+    send(i, WM_MOUSEMOVE, x, y);
+    if i.own_popup() {
+        send(i, NIN_POPUPOPEN, x, y);
+    }
+}
+/// It has left again.
+pub fn leave(i: &Icon, x: i32, y: i32) {
+    if i.own_popup() {
+        send(i, NIN_POPUPCLOSE, x, y);
+    }
+}
+/// The windows its program has on screen.
+pub fn windows(i: &Icon) -> Vec<isize> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe {
+            let (pid, list) = &mut *(l.0 as *mut (u32, Vec<isize>));
+            let mut p = 0;
+            GetWindowThreadProcessId(h, Some(&mut p));
+            if p == *pid && IsWindowVisible(h).as_bool() {
+                list.push(id(h));
+            }
+            BOOL(1)
+        }
+    }
+    let mut all = (owner_pid(i), vec![]);
+    if all.0 != 0 {
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+        }
+    }
+    all.1
+}
 /// Tell the icon's owner it was clicked at a point on screen.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
     unsafe {
@@ -321,11 +383,7 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32) {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd(i.hwnd), Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
-        let modern = i.version >= 4;
-        let send = |msg: u32| {
-            let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
-        };
+        let send = |msg: u32| send(i, msg, x, y);
         send(WM_MOUSEMOVE);
         match c {
             Click::Left => {
@@ -389,6 +447,23 @@ mod tests {
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+    }
+    /// As System Informer does it: its icons open a window of their own, unless that is switched off there.
+    #[test]
+    fn who_shows_something_of_its_own() {
+        let mut l = vec![];
+        let mut go = |b: Vec<u8>| {
+            apply(&mut l, &parse(&b).unwrap(), |_| None);
+            l[0].own_popup()
+        };
+        let named = NIF_MESSAGE.0 | NIF_TIP.0;
+        assert!(!go(wire(ADD, 7, named, "CPU")), "programs of old get the label");
+        let mut v = wire(SETVERSION, 7, 0, "");
+        v[8 + 800] = 4;
+        assert!(go(v));
+        assert!(!go(wire(MODIFY, 7, named | NIF_SHOWTIP.0, "CPU")));
+        assert!(!go(wire(MODIFY, 7, NIF_ICON.0, "")), "another picture says nothing about it");
+        assert!(go(wire(MODIFY, 7, named, "CPU")));
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]

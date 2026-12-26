@@ -238,10 +238,6 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 pub fn edit(path: &str) -> bool {
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
-/// Show a file selected in its folder.
-pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
-}
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {

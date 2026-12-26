@@ -96,6 +96,13 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
+/// What there is without what the user got rid of. Windows may go on listing one it was told to remove; once it stops, the
+/// number is free for another.
+fn left(ids: Vec<u32>, gone: &mut HashSet<u32>) -> Vec<u32> {
+    gone.retain(|g| ids.contains(g));
+    ids.into_iter().filter(|i| !gone.contains(i)).collect()
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
@@ -108,6 +115,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
+        let mut gone: HashSet<u32> = HashSet::new();
+        let all = || l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join());
         let quiet = crate::quiet::Quiet::new();
         let mut hushed = None;
         loop {
@@ -121,9 +130,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             match rx.recv_timeout(Duration::from_millis(1500)) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
+                    gone.insert(id);
                 }
                 Ok(Cmd::Clear) => {
-                    let _ = l.ClearNotifications();
+                    // `ClearNotifications` says nothing and does nothing for a program that is not a package. One by one they do go.
+                    for id in all().into_iter().flatten().filter_map(|n| n.Id().ok()) {
+                        let _ = l.RemoveNotification(id);
+                        gone.insert(id);
+                    }
                 }
                 Ok(Cmd::Quiet(on)) => {
                     if crate::quiet::set(on).is_err() {
@@ -140,8 +154,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             if !allowed(l.GetAccessStatus()) {
                 continue;
             }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            let Ok(list) = all() else { continue };
+            let ids = left((&list).into_iter().filter_map(|n| n.Id().ok()).collect(), &mut gone);
             if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
                 continue;
             }
@@ -151,7 +165,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     late += 1;
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => list.into_iter().filter_map(|n| ask(&n).ok()).filter(|n| ids.contains(&n.id)).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
@@ -169,4 +183,19 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_was_cleared_does_not_come_back() {
+        let mut gone = HashSet::from([1, 2]);
+        assert_eq!(left(vec![1, 2], &mut gone), [0; 0]);
+        // A new one comes alone, however long Windows holds on to the others.
+        assert_eq!(left(vec![3, 2, 1], &mut gone), [3]);
+        assert_eq!(left(vec![3, 2], &mut gone), [3]);
+        // The number of one that is really gone may be used again.
+        assert_eq!(left(vec![3, 2, 1], &mut gone), [3, 1]);
+    }
 }

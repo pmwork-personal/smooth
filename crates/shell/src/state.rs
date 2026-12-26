@@ -99,6 +99,18 @@ pub enum Tab {
     Notes,
 }
 
+/// A notification icon on its way to another place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayDrag {
+    pub key: String,
+    pub to_bar: bool,
+    /// How many come before it there.
+    pub at: usize,
+    /// How the panel was laid out when it was picked up. It must not change under the pointer.
+    pub columns: usize,
+    pub rows: usize,
+}
+
 /// What quick settings were opened for. That is shown whole, and the others in short.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Lead {
@@ -256,6 +268,8 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    /// The Explorer of Windows, past whoever else opens folders.
+    WindowsExplorer,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -405,8 +419,6 @@ pub struct State {
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
-    /// The page to pin icons on was opened from the one with only the icons.
-    pub icons_back: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
@@ -429,6 +441,7 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_drag: Option<TrayDrag>,
     /// The open folder of Start.
     pub folder: Option<String>,
     /// An island being dragged, and the zone it would go to.
@@ -471,6 +484,7 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub claude_ready: bool,
+    pub arke: os::folders::Arke,
     pub autostart: bool,
 }
 
@@ -506,7 +520,6 @@ impl State {
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
-            icons_back: false,
             net: Default::default(),
             battery: None,
             screens: vec![],
@@ -525,6 +538,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            tray_drag: None,
             folder: None,
             moving: None,
             weather: None,
@@ -559,6 +573,7 @@ impl State {
             monitor: 0,
             main: 0,
             claude_ready: false,
+            arke: Default::default(),
             autostart: false,
         }
     }

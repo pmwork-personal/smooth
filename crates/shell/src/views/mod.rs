@@ -138,7 +138,8 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        What::Island(I::Status) => (format!("status{}", st.music().map_or("", |t| t.title.as_str())), String::new()),
+        // The panel is the bar with more on it: only that is uncovered.
+        What::Island(I::Status) | What::Quick(Quick::Icons) => (format!("status{}", st.music().map_or("", |t| t.title.as_str())), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -162,6 +163,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
+        What::Quick(Quick::Icons) => quick::icons_size(st, sh, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -174,7 +176,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
+    use smooth_core::config::Island::Status;
+    match (a, b) {
+        (What::Tip(a), What::Tip(b)) => swatch(a).is_some() && swatch(b).is_some(),
+        (What::Island(Status), What::Quick(Quick::Icons)) | (What::Quick(Quick::Icons), What::Island(Status)) => true,
+        _ => false,
+    }
 }
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
@@ -182,7 +189,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 pub use home::month_fits;
-pub use quick::ROUND;
+pub use quick::{icon_columns, icon_grid, on_the_bar, ROUND};
 
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {

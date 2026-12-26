@@ -9,6 +9,7 @@ use smooth_core::i18n::{plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
+use smooth_platform as os;
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
@@ -200,6 +201,15 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides everything and lets go of the keyboard while a game is full screen"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.section(tr("Folders"));
+            let about = match (cfg.general.folders, st.arke) {
+                (Manager::Explorer, _) => tr("In all of Windows, not only here"),
+                (_, os::folders::Arke { installed: false, .. }) => tr("Arke is not on this computer, so Explorer does it"),
+                (_, os::folders::Arke { chosen: false, .. }) => tr("Only here, until you switch it on in Arke too"),
+                _ => tr("Explorer steps in when Arke does not answer"),
+            };
+            l.pick(tr("Open folders with"), about, picks!(cfg.general.folders, general.folders; "Arke" => Manager::Arke, "Explorer" => Manager::Explorer));
+            l.button(tr("Windows Explorer"), tr("Always here, whatever opens folders"), tr("Open"), Act::WindowsExplorer);
         }
         Page::Look => {
             l.section(tr("Glass"));
