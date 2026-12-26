@@ -165,6 +165,14 @@ fn main() {
                 }));
                 wait(2500);
             }
+            // How long it takes to see what is under the bar. Only numbers, never which.
+            "behind" => {
+                for area in [(0, 2060, 5120, 2160), (0, 1300, 5120, 2160), (5120, 1928, 6560, 2028)] {
+                    let t = Instant::now();
+                    let n = (0..50).fold(0, |_, _| smooth_platform::behind::list(area).len());
+                    println!("{area:?}: {n} windows, {:?} each", t.elapsed() / 50);
+                }
+            }
             // Only how many, never which.
             "finders" => {
                 for q in ["readme", "smooth", "ext:pdf", "design notes", "zzqqxx"] {

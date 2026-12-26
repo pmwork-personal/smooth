@@ -1,6 +1,7 @@
 //! Devices shared by the whole process, and surfaces to paint on.
 use crate::painter::{Painter, Shared};
 use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
 use std::rc::Rc;
 use windows::core::*;
 use windows::Foundation::Size;
@@ -10,14 +11,18 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::DirectComposition::IDCompositionDesktopDevice;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::WinRT::Composition::*;
+use windows::Win32::System::WinRT::{IActivationFactory, RoGetActivationFactory};
 use windows::UI::Composition::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 pub struct Gfx {
     pub compositor: Compositor,
+    /// The same compositor by its older interface, which takes live pictures of windows. `None` where Windows does not have it.
+    pub older: Option<IDCompositionDesktopDevice>,
     pub factory: ID2D1Factory1,
     device: RefCell<ID2D1Device>,
     d3d: RefCell<ID3D11Device>,
@@ -44,16 +49,40 @@ fn d3d_device() -> Result<ID3D11Device> {
     }
 }
 
+/// A compositor that also speaks the older interface. Not in the documentation; Windows makes its own windows with it.
+fn both_ways(device: &ID2D1Device) -> Result<(Compositor, IDCompositionDesktopDevice)> {
+    const FACTORY: GUID = GUID::from_u128(0x22118adf_23f1_4801_bcfa_66cbf48cc51b);
+    const PARTNER: GUID = GUID::from_u128(0xe7894c70_af56_4f52_b382_4b3cd263dc6f);
+    type Create = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+    unsafe {
+        let factory: IActivationFactory = RoGetActivationFactory(h!("Windows.UI.Composition.Compositor"))?;
+        let mut p = std::ptr::null_mut();
+        factory.query(&FACTORY, &mut p).ok()?;
+        let partner = IUnknown::from_raw(p);
+        // After the three methods of `IUnknown` and the three of `IInspectable`.
+        let table = *(p as *const *const *const c_void);
+        let create: Create = std::mem::transmute(*table.add(6));
+        let mut out = std::ptr::null_mut();
+        create(partner.as_raw(), device.as_raw(), std::ptr::null_mut(), &PARTNER, &mut out).ok()?;
+        let made = IUnknown::from_raw(out);
+        Ok((made.cast()?, made.cast()?))
+    }
+}
+
 impl Gfx {
     /// The calling thread needs a dispatcher queue.
     pub fn new() -> Result<Rc<Gfx>> {
         unsafe {
-            let compositor = Compositor::new()?;
             let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
+            let both = if std::env::var_os("SMOOTH_PLAIN").is_some() { None } else { both_ways(&device).ok() };
+            let (compositor, older) = match both {
+                Some((c, o)) => (c, Some(o)),
+                None => (Compositor::new()?, None),
+            };
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx { compositor, older, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
         }
     }
     /// Only what is needed to measure text.

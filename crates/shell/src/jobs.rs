@@ -56,6 +56,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    /// A window under the bar has moved, come or gone.
+    Behind,
     /// Whether that one can be asked for files.
     Finder(Finder, bool),
     Weather(Option<Weather>),

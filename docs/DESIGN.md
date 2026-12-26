@@ -48,11 +48,38 @@ Three backdrops: *live* (blurred windows behind, from the host backdrop brush), 
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
 Dark glass is black glass: it darkens whatever is behind it, so that white text can be read there, and adds nothing of its own. Along
-its edge the colour behind shows with less taken from it, as light gathers in thick glass, but never whiter than it is. The line around it is lit from the top left. Real bending of the
-picture is not among the effects the compositor offers. Pills and panels cast no shadow; only menus and tips do, which lie over other things.
+its edge the colour behind shows with less taken from it, as light gathers in thick glass, but never whiter than it is. The line around it is lit from the top left. Pills and panels cast no shadow; only menus and tips do, which lie over other things.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
+
+### The clear edge
+
+Towards its edge, the glass of the bar and of panels turns clear, and at the rim it bends what is behind it. The compositor cannot do that to its
+backdrop brush: it refuses to move or stretch it, and has no effect that bends. So the edge is made of live pictures of the windows behind, the kind the
+previews are made of (`compose/thumbs.rs`). The window manager draws them; nothing is recorded, and nothing stands still.
+
+- `platform/behind.rs` says which windows are under the glass, lowest first, and follows them as they move. It sleeps while no bar is in sight.
+- `compose/behind.rs` puts their live pictures where the windows are. Two parts of that scene are kept as pictures, each sharp and a little blurred: one
+  for the bar, one for the open panel. A single one would be as wide as the bar and as high as the panel, and is drawn again for every use.
+- `Glass::clear_edge` lays under the frost, from below: the sharp picture, stretched a little about the middle of the glass, so the rim shows what is
+  further in; the blurred one, which sets in at once; and a shade. The frost on top has a mask that starts at nothing. All numbers are constants at the top of
+  `compose/glass.rs`. Panels have a mask of their own: the one for pills leaves the frost with square corners there.
+
+Rules that were learned the hard way:
+
+- The live pictures take a compositor that also speaks the older interface (`Gfx::older`). It is not in the documentation, nor is the function that makes
+  them. If anything is missing or fails, the glass is as it was before, with light along the edge. **That happens silently**, so a test has to say whether
+  the edge was really made before its picture or its timing means anything.
+- A live picture stays empty unless it is in the tree of its window. There it is clipped away (`Behind::hidden`). It cannot be moved, only what holds it, and it
+  takes a new size only together with the flag it was made with.
+- **HDR video.** A `CompositionVisualSurface` only keeps what is brighter than white if Windows finds something as bright in it, and it does not look into
+  effects. The blurred picture is a surface with nothing but an effect in it, so a video came out multiplied and cut off at white, as in screenshots. One pixel
+  of the sharp picture lies under the blurred one, and all of it is right (`View::new`). To test it, a window outside of every monitor with a 16-bit float swap
+  chain and fields of known brightness is enough: record the result with a 16-bit float frame pool and compare the numbers.
+- It costs per use, not per pixel. Several sheets, each cut to its shape and stretched less than the one below, bend more finely, but took more than twice
+  the time of the whole glass, and frames were late when the bar slid in: everything on it changes its size then.
+- It should cost hardly more than plain glass, which takes the graphics card about half a millisecond for each frame. The card may be busy with a video.
 
 ## Movement
 

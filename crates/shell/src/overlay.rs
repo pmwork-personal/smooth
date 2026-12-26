@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Behind, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
 use smooth_core::config::{Edge, Island, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -161,6 +161,10 @@ pub struct Overlay {
     pub bar: Vec<(Island, Surface)>,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
+    /// Live pictures of the windows under the bar, for the edge of the glass.
+    behind: Option<Behind>,
+    /// When a panel that opens or closes has come to rest.
+    rests_at: Option<Instant>,
     pop: Option<Surface>,
     sheet: Option<Surface>,
     menu: Option<Surface>,
@@ -206,6 +210,10 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
+        let behind = Behind::new(gfx, show, (m.w as f32, m.h as f32), smooth_compose::glass::SOFTNESS * scale);
+        if let Some(b) = &behind {
+            root.Children()?.InsertAtBottom(&b.hidden)?;
+        }
         root.Children()?.InsertAtTop(&touch.visual)?;
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
@@ -221,7 +229,9 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), None)?,
+            behind,
+            rests_at: None,
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -283,7 +293,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.behind.as_ref().map(|b| b.pictures()))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
@@ -330,6 +340,52 @@ impl Overlay {
             Some(p) if beside_the_bar(s, &p.what) => with_panel(bar, st.cfg.bar.edge, px(p.rect, self.scale).offset(self.m.x as f32, self.m.y as f32), 4.0 * self.scale),
             _ => bar,
         }
+    }
+    pub fn bends(&self) -> bool {
+        self.behind.is_some()
+    }
+    /// Whether any glass of the bar can be seen.
+    pub fn in_sight(&self) -> bool {
+        self.side != Side::Gone || self.hide_at.is_some()
+    }
+    /// Bring the live pictures behind the glass up to date. Returns the windows in them; none while nothing bends.
+    pub fn look_behind(&mut self, on: bool) -> Vec<isize> {
+        if on && !self.in_sight() {
+            // They stay as they are, or they would have to be made just when the bar slides in. Unseen they cost nothing.
+            return vec![];
+        }
+        // Until it is really out of sight.
+        let going = self.hide_at.is_some();
+        let m = &self.m;
+        let around = |all: Option<Rect>| {
+            all.map(|r| {
+                // On its way it may swing over its place.
+                let r = px(r, self.scale).inset(-40.0, -40.0);
+                ((r.x as i32).max(0), (r.y as i32).max(0), (r.right() as i32).min(m.w), (r.bottom() as i32).min(m.h))
+            })
+        };
+        let both = |a: Rect, b: Rect| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+        };
+        let shown = || self.bar.iter().filter(|b| going || self.side.shows(b.0)).map(|b| &b.1);
+        let resting = |s: &&Surface| matches!(s.what, What::Island(_));
+        let bar = around(shown().filter(resting).map(|s| s.rect).reduce(both));
+        let panel = around(shown().filter(|s| !resting(s)).chain(self.pop.iter()).map(|s| s.rect).reduce(both));
+        let Some(behind) = &mut self.behind else { return vec![] };
+        let mut list: Vec<smooth_platform::behind::Place> = vec![];
+        if on {
+            for (part, high) in [(bar, false), (panel, true)] {
+                let Some((l, t, r, b)) = part else { continue };
+                let _ = behind.frame(high, (l, t, r, b));
+                // What is only under one of them goes in as well, where it belongs in the order.
+                let there = smooth_platform::behind::list((l + m.x, t + m.y, r + m.x, b + m.y));
+                list = smooth_platform::behind::merged(list, there);
+            }
+        }
+        let (dx, dy) = (self.m.x, self.m.y);
+        behind.show(&list.iter().map(|(h, (l, t, r, b))| (*h, (l - dx, t - dy, r - dx, b - dy))).collect::<Vec<_>>());
+        list.into_iter().map(|l| l.0).collect()
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -393,6 +449,10 @@ impl Overlay {
             }
         }
         self.show_landing(st, motion, landing)?;
+        let same = |b: &(Island, Surface)| matches!(b.1.what, What::Island(_)) == !grown.is_some_and(|(owner, _)| owner == b.0);
+        if !self.bar.is_empty() && (!self.bar.iter().all(same) || panel.is_some() != self.pop.is_some() && grown.is_none()) {
+            self.rests_at = Some(Instant::now() + Duration::from_millis(900));
+        }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         // What is at a side grows and shrinks away from it, so what is on that end stays where it is.
@@ -978,6 +1038,13 @@ impl Overlay {
             self.hide_at = None;
             win::visible(self.show, false);
         }
+        if self.rests_at.is_some_and(|t| now >= t) {
+            self.rests_at = None;
+            for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()) {
+                let _ = s.glass.settle();
+            }
+        }
+        soon(self.rests_at);
         soon(self.hide_at);
         next
     }

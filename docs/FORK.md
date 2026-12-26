@@ -1,7 +1,7 @@
 # This version of Smooth
 
-A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0 and goes
-its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
+A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0, has
+everything of the original up to 0.6.0, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
 
 [DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it. The
 README is still the original's, so where the two disagree, this page is right.
@@ -16,6 +16,8 @@ README is still the original's, so where the two disagree, this page is right.
   gets less room on a narrow screen.
 - **Processor and memory** share an island, and **graphics card and its memory** have one.
 - The **apps** are as tall as the Start pill.
+- **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
+  (`Island::home`).
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
 - While a panel is open, clicks on empty places of the bar belong to the bar. They close the panel and do not reach the window behind.
 
@@ -31,8 +33,10 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 | Weather | The forecast, over the brightness and the tiles. The player is one line |
 | Music | The whole player. The weather is one line |
 | Network and sound | The weather now, the player as one line, everything else |
+| Win+N | The same as the bell |
 | Arrow | The tray icons that are not on the bar, over the bar itself |
 
+- In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
 - The timer and *Focus* are under the calendar. *Do not disturb* and *Clear all* are above the notifications.
 - The arrow does not open another page: the status pill grows, and its last row stays where it was. Icons are dragged between the two rows to pin
   them or take them down, and within a row to sort them.
@@ -42,6 +46,13 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 
 Black and see-through. It darkens whatever is behind it, adds no colour of its own, and is black over black. Along the edge the colour behind shows
 stronger, but never whiter than it is.
+
+At the edge the glass is clear and bends what is behind it, live, as on a Mac. How that looks was settled in many small steps, so change it with care:
+
+- The sharp, bent rim is very thin. Wider looked like a thick border.
+- From there the blur gets stronger slowly and over a long way: a little blurred at once, and frost only much further in. A short way makes the frost look like
+  a box in clear glass, and so do square corners.
+- It is never a still picture, not even for a moment. What is behind may be a video.
 
 ### Windows
 
@@ -71,6 +82,7 @@ stronger, but never whiter than it is.
 | What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
 | Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
+| The clear edge of the glass | `clear_edge` in `compose/glass.rs`, `compose/behind.rs`, `platform/behind.rs`, `look_behind` in `shell/overlay.rs` |
 
 Good to know before changing any of it:
 
@@ -98,7 +110,8 @@ cargo clippy --workspace --all-targets --target-dir target/lint -- -Dwarnings
 cargo test --workspace
 ```
 
-Every text goes through `tr("…")` and has a line in `crates/core/src/pl.txt`.
+Every text goes through `tr("…")` and has a line in `crates/core/src/lang/pl.txt`. Texts that only this version has are listed in `lang/own.txt` as well: the
+other 14 languages of the original do not have them and show English there. A test checks both.
 
 ## Looking at it
 
@@ -111,6 +124,17 @@ without anything on screen. It is not part of the program; the top of the file s
 Two traps with glass there: `CreateHostBackdropBrush` has nothing behind it, and `CreateBackdropBrush` also sees what the glass itself has already
 painted, so the edge looks darker than on a real screen. Give both layers a brush of the background picture instead.
 
+### Is it smooth?
+
+[pace.rs](pace.rs) lets the bar slide in and out and a panel open and close over moving windows, outside of every monitor, and counts late frames. Its
+top says how to put it in for a while. [cost.ps1](cost.ps1) runs such a build and says how long the graphics card worked for each frame. That tells two
+versions apart even if neither is late, without putting any load on the card. What was learned from it:
+
+- The windows behind have to be as large as real ones, and move. With small ones everything looks fine.
+- Time all movements. The panels were smooth long before the bar was.
+- Compare in turns, with plain glass as well (`SMOOTH_PLAIN=1`): other programs disturb both.
+- Delete the old program before building. A build that failed otherwise tests the version before.
+
 ## The original
 
 The remote `upstream` is the original and is looked at regularly. Fixes come over by merging `upstream/main`. Clashes are most likely in the bar, Start,
@@ -118,4 +142,7 @@ quick settings and the updater.
 
 ## Open
 
+- **Not everything from 0.6.0 has been tried live here:** full-screen games, input methods, WPA3, the volume gesture of a touchpad.
+- What becomes of the clear edge when the graphics driver is reset has not been tried.
+- Over HDR video the clear edge keeps the full brightness, but the frost further in stops at ordinary white, as Windows' own does.
 - Going back from Arke to Explorer in the settings has not been tried live yet.

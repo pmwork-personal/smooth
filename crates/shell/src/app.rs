@@ -218,6 +218,8 @@ pub struct App {
     pub pointed: Option<(tray::Icon, Vec<isize>)>,
     /// Windows that came out of icons so far, and icons that could have shown one and did not.
     pub popups: (HashSet<isize>, HashSet<String>),
+    /// On which screens the bar could be seen when somebody last looked at what is behind it.
+    in_sight: Vec<bool>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -328,6 +330,7 @@ impl App {
             tray_click: None,
             pointed: None,
             popups: Default::default(),
+            in_sight: vec![],
             starting: vec![],
             switch_all: vec![],
             pasting: None,
@@ -466,9 +469,22 @@ impl App {
         self.leave();
     }
 
+    /// The windows under the bar, for the edge of its glass.
+    fn look_behind(&mut self) {
+        os::behind::heard();
+        let bends = self.visible && !self.game && self.st.pal.dark && !self.solid() && !self.wallpaper_glass();
+        let mut all = vec![];
+        for s in &mut self.screens {
+            all.extend(s.look_behind(bends));
+        }
+        let post = || self.link.post(|()| Msg::Behind);
+        let on = bends && self.screens.iter().any(|s| s.in_sight() && s.bends());
+        os::behind::follow(on.then_some(&all[..]), post);
+    }
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
-        if self.dirty != 0 {
+        let changed = self.dirty != 0;
+        if changed {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -479,6 +495,11 @@ impl App {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+        }
+        let seen: Vec<bool> = self.screens.iter().map(|s| s.in_sight()).collect();
+        if changed || seen != self.in_sight {
+            self.in_sight = seen;
+            self.look_behind();
         }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
@@ -1025,6 +1046,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Behind => self.look_behind(),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
