@@ -164,6 +164,16 @@ fn main() {
                 }));
                 wait(2500);
             }
+            // Only how many, never which.
+            "finders" => {
+                for q in ["readme", "smooth", "ext:pdf", "design notes", "zzqqxx"] {
+                    let t = Instant::now();
+                    let e = files::everything(q, 8).map(|v| v.len());
+                    let (te, t) = (t.elapsed(), Instant::now());
+                    let a = files::arke(q, 8).map(|v| v.len());
+                    println!("{q}: Everything {e:?} in {te:?}, Arke {a:?} in {:?}", t.elapsed());
+                }
+            }
             "files" => {
                 for q in ["smooth", "zdj", "pdf"] {
                     let t = Instant::now();

@@ -48,6 +48,7 @@ stronger, but never whiter than it is.
 - **Start folders** are read from Windows' own Start, once.
 - **Do not disturb** is the setting of Windows, not one of Smooth's own.
 - **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.
+- **Files in Start** are found by Everything, Arke or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
 - **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does.
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
@@ -63,6 +64,7 @@ stronger, but never whiter than it is.
 | Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
 | Whose cover it is | `core/covers.rs` |
 | Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
+| Who finds files for Start | `core/finding.rs`, `platform/files.rs`, `platform/ask.rs` |
 | Graphics card | `platform/gpu.rs` |
 | Do not disturb | `platform/quiet.rs` |
 | Zones | `Zone` in `core/config.rs`, `shell/layout.rs` |
@@ -116,6 +118,4 @@ quick settings and the updater.
 
 ## Open
 
-- Arke has not been tried with this version yet: opening folders, *Show in folder*, and going back to Explorer.
-- The files behind Start's search still come from the index of Windows. Everything would find more, and faster.
-- A copy of Arke in the look of this bar is planned, as a program of its own.
+- Going back from Arke to Explorer in the settings has not been tried live yet.

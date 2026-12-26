@@ -53,6 +53,10 @@ choice!(
     /// Who shows folders. With `Arke`, Explorer does it wherever Arke is missing or does not answer.
     Manager { Arke, Explorer }
 );
+choice!(
+    /// Whose index Start finds files with. Where the chosen one is missing, Windows does it.
+    Finder { Everything, Arke, Windows }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -280,6 +284,7 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    pub finder: Finder,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -405,7 +410,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, finder: Finder::Everything, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {

@@ -488,6 +488,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub arke: os::folders::Arke,
+    /// Whether the one that finds files can be asked; `None` until it is known.
+    pub finds: Option<bool>,
     pub autostart: bool,
 }
 
@@ -577,6 +579,7 @@ impl State {
             main: 0,
             claude_ready: false,
             arke: Default::default(),
+            finds: None,
             autostart: false,
         }
     }

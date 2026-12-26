@@ -7,6 +7,7 @@ pub mod covers;
 pub mod date;
 pub mod edit;
 pub mod feeds;
+pub mod finding;
 pub mod folders;
 pub mod i18n;
 pub mod ics;

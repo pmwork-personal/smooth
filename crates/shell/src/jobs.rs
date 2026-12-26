@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::Finder;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
@@ -54,6 +55,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    /// Whether that one can be asked for files.
+    Finder(Finder, bool),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -361,13 +364,35 @@ pub fn give_back_folders(link: &Link) {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+/// `None` if that one cannot be asked.
+fn found_by(finder: Finder, query: &str, max: usize) -> Option<Vec<os::files::Hit>> {
+    match finder {
+        Finder::Everything => os::files::everything(query, max),
+        Finder::Arke => os::files::arke(query, max),
+        Finder::Windows => None,
+    }
+}
+/// Whether the chosen one finds anything at all.
+pub fn try_finder(link: &Link, finder: Finder) {
+    let link = link.clone();
+    thread("finder", move || link.send(Msg::Finder(finder, finder == Finder::Windows || found_by(finder, "a", 1).is_some())));
+}
+pub fn files(link: &Link, query: String, finder: Finder) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if let Some(hits) = found_by(finder, &query, MAX) {
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
+        if !current() {
+            return;
+        }
         let mut hits = os::files::search(&query, MAX).unwrap_or_default();
         if current() {
             link.send(Msg::Files(query.clone(), hits.clone()));

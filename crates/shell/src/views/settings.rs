@@ -307,7 +307,17 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Find files"), "", cfg.search.files, |c| c.search.files ^= true);
+            if cfg.search.files {
+                let about = match (cfg.search.finder, st.finds) {
+                    (Finder::Windows, _) => tr("Uses the index Windows already keeps"),
+                    (Finder::Everything, Some(false)) => tr("Not running, so Windows does it"),
+                    (Finder::Arke, Some(false)) if !st.arke.installed => tr("Not installed, so Windows does it"),
+                    (Finder::Arke, Some(false)) => tr("Switch on “Search this PC” in Arke"),
+                    _ => tr("On all disks it knows"),
+                };
+                l.pick(tr("Find them with"), about, picks!(cfg.search.finder, search.finder; "Everything" => Finder::Everything, "Arke" => Finder::Arke, "Windows" => Finder::Windows));
+            }
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);

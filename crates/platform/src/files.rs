@@ -1,13 +1,27 @@
-//! Finding files through the index Windows already keeps. Nothing is indexed here.
+//! Finding files through an index somebody else keeps: Everything, Arke or Windows. Nothing is indexed here.
+use crate::ask;
+use smooth_core::finding::{self, arke, everything};
+use std::time::Duration;
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Hit {
-    pub name: String,
-    pub path: String,
-    pub folder: bool,
+pub use smooth_core::finding::Found as Hit;
+
+/// Longer than this nobody waits for the other two, and Windows is asked.
+const PATIENCE: Duration = Duration::from_millis(1500);
+
+/// With Everything. `None` if it is not there.
+pub fn everything(query: &str, max: usize) -> Option<Vec<Hit>> {
+    let h = everything::WINDOWS.iter().find_map(|w| ask::window(w))?;
+    // Handles of windows fit into 32 bits, also in programs of 64.
+    let b = ask::message(h, everything::MARK, everything::ANSWER as usize, PATIENCE, |me| everything::question(query, me.0 as usize as u32))?;
+    Some(finding::best(everything::answer(&b)?, query, max))
+}
+/// With Arke. `None` if it is not running, or does not search the whole computer.
+pub fn arke(query: &str, max: usize) -> Option<Vec<Hit>> {
+    let b = ask::program(&crate::folders::program()?, &["--api", &arke::question(query)], PATIENCE)?;
+    Some(finding::best(arke::answer(&b)?, query, max))
 }
 
 /// Files and folders under the user's profile whose name contains every word of `query`.
@@ -28,9 +42,6 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
     }
     out
 }
-
-/// What programs keep for themselves, and shortcuts to apps, which are found as apps.
-const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
 
 fn home() -> Option<String> {
     std::env::var("USERPROFILE").ok().filter(|h| !h.is_empty())
@@ -53,6 +64,6 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     Ok(items
         .into_iter()
         .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
-        .filter(|h| !h.path.is_empty() && !OF_NO_USE.iter().any(|p| h.path.contains(p)))
+        .filter(|h| !h.path.is_empty() && finding::of_use(&h.path))
         .collect())
 }

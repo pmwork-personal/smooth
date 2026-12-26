@@ -634,7 +634,7 @@ impl App {
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                    jobs::files(&self.link, q, self.st.cfg.search.finder);
                 }
             }
             Tick::Towns => {
@@ -1079,6 +1079,12 @@ impl App {
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
                     self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Finder(f, ok) => {
+                if st.cfg.search.finder == f {
+                    st.finds = Some(ok);
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::Weather(w) => match w {
@@ -1681,6 +1687,7 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
                 self.st.arke = folders::arke();
+                jobs::try_finder(&self.link, self.st.cfg.search.finder);
             }
             _ => {}
         }
@@ -2089,6 +2096,10 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if now.search.finder != was.search.finder {
+            self.st.finds = None;
+            jobs::try_finder(&self.link, now.search.finder);
         }
         if now.general.folders != was.general.folders && now.general.folders == Manager::Explorer && !self.run.hands_off {
             jobs::give_back_folders(&self.link);

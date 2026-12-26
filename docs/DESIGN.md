@@ -271,6 +271,13 @@ Arke can make itself the program Windows opens folders with, in the settings of 
 Choosing Explorer in the settings gives all of Windows back to it. Arke does that itself (`--quit`, then `--restore-explorer`), as it knows
 what was there before; only if that fails does Smooth clean up.
 
+## Finding files
+
+Smooth keeps no index. Everything, Arke or Windows is asked, whichever is chosen under *Start and search*; if the chosen one is not there or takes longer
+than a second and a half, Windows is. Everything answers with a message to a window of ours, some time after the question. Arke searches only by its
+command line, and only with *Search this PC* switched on there. Both know whole disks, so `core/finding.rs` leaves out what Windows and programs keep for
+themselves, and puts names that begin with what was typed first.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its

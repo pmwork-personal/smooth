@@ -2,20 +2,14 @@
 //!
 //! Arke can make itself the program Windows opens folders with. Then a plain start of Explorer may lead to Arke as well, and if
 //! Arke is deleted, folders open nowhere. So Explorer has a way of its own here, and `mend` undoes what is left behind.
-use crate::util;
+use crate::{ask, util};
 use smooth_core::folders::{self as say, CLASS_ID, MARK};
-use std::cell::RefCell;
-use std::os::windows::io::AsRawHandle;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -30,9 +24,11 @@ const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1";
 
 /// How long somebody waits for a folder before Explorer shows it.
-const ANSWER: u32 = 2000;
+const ANSWER: Duration = Duration::from_secs(2);
 /// The same if Arke has to start first.
-const START: u32 = 8000;
+const START: Duration = Duration::from_secs(8);
+/// How long it may take to end, or to put things back.
+const END: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Arke {
@@ -112,63 +108,24 @@ fn explorer(place: &str) -> bool {
 
 fn by_arke(folder: &str, select: Option<&str>) -> bool {
     let request = say::request(folder, select);
-    match unsafe { FindWindowW(&HSTRING::from(say::WINDOW), None) } {
-        Ok(h) => {
-            let done = ask(h, &request).is_some_and(|r| say::accepted(&r));
+    match ask::window(say::WINDOW) {
+        Some(h) => {
+            let done = accepts(h, &request);
             if done {
                 crate::wins::activate(util::id(h));
             }
             done
         }
         // Not running, or without a window. It does the rest by itself.
-        Err(_) => program().is_some_and(|exe| run(&exe, &["--api", &request], START)),
+        None => program().is_some_and(|exe| ask::program(&exe, &["--api", &request], START).is_some()),
     }
 }
-
-/// Run it out of sight. `true` if it ended well, and in time.
-fn run(exe: &Path, args: &[&str], time: u32) -> bool {
-    let c = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn();
-    let Ok(mut c) = c else { return false };
-    if unsafe { WaitForSingleObject(HANDLE(c.as_raw_handle()), time) } != WAIT_OBJECT_0 {
-        // Or it would open the folder after all, next to Explorer.
-        let _ = c.kill();
-        return false;
-    }
-    c.wait().is_ok_and(|s| s.success())
-}
-
-thread_local!(static REPLY: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) });
-
-/// Send a request to a window. The answer comes as a message of its own, before the sending is over.
-fn ask(to: HWND, request: &str) -> Option<Vec<u8>> {
-    unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        unsafe {
-            if m == WM_COPYDATA && l.0 != 0 {
-                let c = &*(l.0 as *const COPYDATASTRUCT);
-                if c.dwData == MARK && !c.lpData.is_null() {
-                    let b = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).to_vec();
-                    REPLY.with(|r| r.replace(Some(b)));
-                    return LRESULT(1);
-                }
-            }
-            DefWindowProcW(h, m, w, l)
-        }
-    }
-    unsafe {
-        let class = w!("SmoothAsks");
-        // From the second time on it is there already.
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hear), lpszClassName: class, ..Default::default() });
-        let me = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).ok()?;
-        REPLY.with(|r| r.take());
-        let c = COPYDATASTRUCT { dwData: MARK, cbData: request.len() as u32, lpData: request.as_ptr() as _ };
-        SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(me.0 as usize), LPARAM(&c as *const _ as isize), SMTO_ABORTIFHUNG, ANSWER, None);
-        let _ = DestroyWindow(me);
-        REPLY.with(|r| r.take())
-    }
+fn accepts(h: HWND, request: &str) -> bool {
+    ask::message(h, MARK, MARK, ANSWER, |_| request.as_bytes().to_vec()).is_some_and(|r| say::accepted(&r))
 }
 
 /// Where Arke is.
-fn program() -> Option<PathBuf> {
+pub fn program() -> Option<PathBuf> {
     let installed = |root| util::reg_text(root, ENTRY, "InstallLocation").filter(|p| !p.is_empty()).map(|p| Path::new(&p).join("arke.exe"));
     [registered(CLASSES).map(PathBuf::from), installed(HKEY_CURRENT_USER), installed(HKEY_LOCAL_MACHINE)].into_iter().flatten().find(|p| p.is_file())
 }
@@ -201,8 +158,8 @@ pub fn give_back() -> Option<bool> {
     let exe = PathBuf::from(registered(CLASSES)?);
     if exe.is_file() {
         // It knows what was there before. While it runs, it would put itself back; it ends once it is done with its files.
-        run(&exe, &["--quit"], 15_000);
-        run(&exe, &["--restore-explorer"], 15_000);
+        ask::program(&exe, &["--quit"], END);
+        ask::program(&exe, &["--restore-explorer"], END);
     }
     if registered(CLASSES).is_some() {
         clear(CLASSES);
@@ -310,60 +267,12 @@ mod tests {
         assert!(o.get(COMMANDS[1], DIRECT).is_some() && o.get(COMMANDS[1], "").is_none());
     }
 
-    /// A window that answers as Arke does.
-    fn stand_in(answer: &'static str) -> (isize, std::thread::JoinHandle<()>) {
-        static ANSWERS: std::sync::Mutex<Vec<(isize, &str)>> = std::sync::Mutex::new(vec![]);
-        unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-            unsafe {
-                if m == WM_COPYDATA {
-                    let c = &*(l.0 as *const COPYDATASTRUCT);
-                    let asked = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    assert!(c.dwData == MARK && std::str::from_utf8(asked).unwrap().contains(r#""cmd":"open""#));
-                    let a = ANSWERS.lock().unwrap().iter().find(|a| a.0 == util::id(h)).unwrap().1;
-                    if !a.is_empty() {
-                        let r = COPYDATASTRUCT { dwData: MARK, cbData: a.len() as u32, lpData: a.as_ptr() as _ };
-                        SendMessageW(HWND(w.0 as _), WM_COPYDATA, Some(WPARAM(h.0 as usize)), Some(LPARAM(&r as *const _ as isize)));
-                    }
-                    return LRESULT(1);
-                }
-                if m == WM_CLOSE {
-                    PostQuitMessage(0);
-                }
-                DefWindowProcW(h, m, w, l)
-            }
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let t = std::thread::spawn(move || unsafe {
-            let class = w!("SmoothTestArke");
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hear), lpszClassName: class, ..Default::default() });
-            let h = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
-            ANSWERS.lock().unwrap().push((util::id(h), answer));
-            tx.send(util::id(h)).unwrap();
-            let mut m = MSG::default();
-            while GetMessageW(&mut m, None, 0, 0).as_bool() {
-                DispatchMessageW(&m);
-            }
-        });
-        (rx.recv().unwrap(), t)
-    }
     #[test]
     fn a_window_is_asked_and_answers() {
         for (answer, yes) in [(r#"{"v":1,"ok":true}"#, true), (r#"{"v":1,"error":{"code":"not_found","message":""}}"#, false), ("", false)] {
-            let (h, t) = stand_in(answer);
-            let r = ask(util::hwnd(h), &say::request(r"C:\a", Some("b")));
-            assert_eq!(r.is_some_and(|r| say::accepted(&r)), yes, "{answer}");
-            unsafe { PostMessageW(Some(util::hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
-            t.join().unwrap();
+            let (h, end) = crate::ask::tests::stand_in(MARK, answer, false);
+            assert_eq!(accepts(h, &say::request(r"C:\a", Some("b"))), yes, "{answer}");
+            end();
         }
-    }
-    #[test]
-    fn a_program_that_takes_too_long_is_not_waited_for() {
-        let cmd = Path::new(r"C:\Windows\System32\cmd.exe");
-        assert!(run(cmd, &["/c", "exit 0"], 10_000));
-        assert!(!run(cmd, &["/c", "exit 1"], 10_000));
-        let t = std::time::Instant::now();
-        assert!(!run(Path::new(r"C:\Windows\System32\ping.exe"), &["-n", "20", "127.0.0.1"], 200));
-        assert!(t.elapsed() < Duration::from_secs(5));
-        assert!(!run(Path::new(r"C:\nowhere\arke.exe"), &[], 200));
     }
 }
