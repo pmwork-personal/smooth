@@ -106,6 +106,9 @@ pub struct TrayDrag {
     pub to_bar: bool,
     /// How many come before it there.
     pub at: usize,
+    /// It is over the arrow: let go of there, it is put away. Until then it keeps its room on the bar, or the arrow would
+    /// move from under it.
+    pub away: bool,
     /// How the panel was laid out when it was picked up. It must not change under the pointer.
     pub columns: usize,
     pub rows: usize,

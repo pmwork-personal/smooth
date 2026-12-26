@@ -299,6 +299,15 @@ impl Overlay {
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
         }
     }
+    /// The same, with the open panel if that is where something is pointed at: what a program shows beside it is not to
+    /// cover the panel.
+    pub fn area_of(&self, st: &State, s: Slot) -> (i32, i32, i32, i32) {
+        let bar = self.area(st);
+        match self.surface(s) {
+            Some(p) if beside_the_bar(s, &p.what) => with_panel(bar, st.cfg.bar.edge, px(p.rect, self.scale).offset(self.m.x as f32, self.m.y as f32), 4.0 * self.scale),
+            _ => bar,
+        }
+    }
     pub fn forget_strip(&mut self) {
         self.strip = None;
     }
@@ -917,9 +926,33 @@ impl Drop for Overlay {
     }
 }
 
+/// Is this a panel at the bar? One that has grown out of its island is kept in the place of the island.
+fn beside_the_bar(s: Slot, what: &What) -> bool {
+    matches!(s, Slot::Pop | Slot::Bar(_)) && !matches!(what, What::Island(_))
+}
+/// The part of the monitor for the bar, made to reach past a panel and a gap.
+fn with_panel((l, t, r, b): (i32, i32, i32, i32), edge: Edge, panel: Rect, gap: f32) -> (i32, i32, i32, i32) {
+    match edge {
+        Edge::Bottom => (l, t.min((panel.y - gap).round() as i32), r, b),
+        Edge::Top => (l, t, r, b.max((panel.bottom() + gap).round() as i32)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn popups_of_tray_icons_keep_clear_of_the_panel() {
+        let icons = What::Quick(Quick::Icons);
+        assert!(beside_the_bar(Slot::Pop, &icons) && beside_the_bar(Slot::Bar(Island::Status), &icons));
+        assert!(!beside_the_bar(Slot::Bar(Island::Status), &What::Island(Island::Status)));
+        // On a second monitor, which begins above the first.
+        let (bar, low) = ((5120, 1928, 6560, 2028), (5120, -532, 6560, -432));
+        assert_eq!(with_panel(bar, Edge::Bottom, rect(5200.0, 1800.0, 500.0, 212.0), 8.0), (5120, 1792, 6560, 2028));
+        assert_eq!(with_panel(low, Edge::Top, rect(5200.0, -516.0, 500.0, 212.0), 8.0), (5120, -532, 6560, -296));
+        // A panel that is no taller than the bar changes nothing.
+        assert_eq!(with_panel(bar, Edge::Bottom, rect(5200.0, 1950.0, 500.0, 62.0), 8.0), bar);
+    }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };

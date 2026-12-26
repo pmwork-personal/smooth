@@ -36,6 +36,7 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 - The timer and *Focus* are under the calendar. *Do not disturb* and *Clear all* are above the notifications.
 - The arrow does not open another page: the status pill grows, and its last row stays where it was. Icons are dragged between the two rows to pin
   them or take them down, and within a row to sort them.
+- With the panel closed, icons are sorted on the bar itself, and one dropped on the arrow is put away. Any other part of the pill still moves the pill.
 
 ### Glass
 
@@ -59,7 +60,7 @@ stronger, but never whiter than it is.
 |---|---|
 | Folders of Start | `core/start.rs`, `platform/start.rs` |
 | Rows and order of the tray | `core/tray.rs`; dragging in `shell/input.rs` (`drag_tray`) |
-| Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`) |
+| Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
 | Whose cover it is | `core/covers.rs` |
 | Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
 | Graphics card | `platform/gpu.rs` |
@@ -100,7 +101,7 @@ Every text goes through `tr("…")` and has a line in `crates/core/src/pl.txt`.
 ## Looking at it
 
 `smooth --render <view> out.png` paints a view without a window. Added here: `bar-apart`, `bar-long`, `home-day`, `home-timer`, `notes-many`, `media`,
-`start-folders`, `start-folder`, `tray-apart`, `tray-icons`, `tray-quick`, `menu-folders`.
+`start-folders`, `start-folder`, `tray-apart`, `tray-drag`, `tray-icons`, `tray-quick`, `menu-folders`.
 
 That shows no movement and no real glass. For those, [capture.rs](capture.rs) records what the compositor makes of a surface, frame by frame and
 without anything on screen. It is not part of the program; the top of the file says how to put it in for a while.
@@ -115,7 +116,6 @@ quick settings and the updater.
 
 ## Open
 
-- The heading *In the background* and the hint *Drag onto the bar to pin* in the panel of the tray are to go.
 - Arke has not been tried with this version yet: opening folders, *Show in folder*, and going back to Explorer.
 - The files behind Start's search still come from the index of Windows. Everything would find more, and faster.
 - A copy of Arke in the look of this bar is planned, as a program of its own.

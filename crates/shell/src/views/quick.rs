@@ -43,11 +43,13 @@ pub(super) fn toggle_pin(key: String) -> Act {
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
     // It keeps its identity, so it can glide from the bar to the panel and back.
-    let key = format!("tray:{}", ui.st.tray[i].pin_key);
+    let pin = ui.st.tray[i].pin_key.clone();
+    let key = format!("tray:{pin}");
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
     s.pic = Some(key.clone());
+    s.drag = Some(pin);
     let draw = match ui.st.icon(&format!("tray:{i}")) {
         Some(b) => Drawn::Icon(b, 1.0),
         None => Drawn::Letter(tray_label(ui.st, i)),
@@ -368,7 +370,7 @@ pub fn icon_grid(st: &State, w: f32) -> (usize, usize) {
 }
 pub fn icons_size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx) -> (f32, f32) {
     let w = super::bar::row_width(st, sh, ctx).max(280.0);
-    (w, PAD + 28.0 + 6.0 + icon_grid(st, w).1 as f32 * ICON + 8.0 + ROW)
+    (w, 8.0 + icon_grid(st, w).1 as f32 * ICON + 8.0 + ROW)
 }
 /// Does a point at this height of that panel mean the bar?
 pub fn on_the_bar(st: &State, y: f32, h: f32) -> bool {
@@ -387,15 +389,7 @@ fn icons(ui: &mut Ui) {
     ui.p.fill(line.inset(PAD, 0.0), 0.0, c.line);
     let (columns, _) = icon_grid(st, a.w);
     let mut a = a.inset(PAD, 0.0);
-    a.cut_top(if bottom { PAD } else { 8.0 });
-    let mut head = a.cut_top(28.0).inset(4.0, 0.0);
-    let hint = tr("Drag onto the bar to pin");
-    let width = ui.p.measure(hint, 11.5, 400) + 2.0;
-    if width + 130.0 < head.w {
-        ui.right(hint, head.cut_right(width), 11.5, 400, c.faint);
-    }
-    ui.text(tr("In the background"), head, 12.5, 600, c.dim);
-    a.cut_top(6.0);
+    a.cut_top(8.0);
     let loose = super::bar::tray_rows(st).0;
     if loose.is_empty() {
         ui.center(if tray(st).is_empty() { tr("No tray icons") } else { tr("Everything is on the bar") }, rect(a.x, a.y, a.w, ICON), 13.0, 400, c.dim);
@@ -413,11 +407,6 @@ fn icons(ui: &mut Ui) {
         tray_icon(ui, i, r.center(32.0, 32.0));
     }
     super::bar::row(ui, row);
-    for s in &mut ui.out.spots {
-        if let Act::Tray(i) = s.act {
-            s.drag = st.tray.get(i).map(|t| t.pin_key.clone());
-        }
-    }
 }
 /// The weather now. In short it is one line, and what the panel was opened for has the forecast under it.
 fn weather(ui: &mut Ui, r: Rect) {

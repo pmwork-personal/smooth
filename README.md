@@ -87,7 +87,7 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen.
 
-To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+To keep a notification-area icon on the bar, open the icons with the arrow and drag it down onto the bar.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 

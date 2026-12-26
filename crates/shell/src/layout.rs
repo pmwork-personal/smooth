@@ -211,6 +211,19 @@ mod tests {
         assert_eq!(bar::tray_on_bar(&st), (vec![3], 3));
         // Three icons less, and an arrow.
         assert_eq!(everything - wide(&st), 3.0 * 32.0 - 33.0);
+        // The bar stays as it is while one is held over the arrow. Let go of there, it is with the others.
+        let held = |away: bool| crate::state::TrayDrag { key: "app:3".into(), to_bar: !away, at: if away { usize::MAX } else { 0 }, away: true, columns: 8, rows: 1 };
+        let before = wide(&st);
+        st.tray_drag = Some(held(false));
+        assert_eq!((bar::tray_on_bar(&st), wide(&st)), ((vec![3], 3), before));
+        st.tray_drag = Some(held(true));
+        assert_eq!(bar::tray_rows(&st), (vec![0, 2, 4, 3], vec![]));
+        // With everything on the bar, the arrow comes as soon as one is picked up.
+        st.tray_drag = Some(held(false));
+        st.cfg.bar.toggle_tray_pin("app:3");
+        assert_eq!(wide(&st) - everything, 33.0);
+        st.cfg.bar.toggle_tray_pin("app:3");
+        st.tray_drag = None;
         // What is pinned does not run: the arrow still leads to the others.
         st.tray[3].hidden = true;
         assert_eq!(bar::tray_on_bar(&st), (vec![], 3));

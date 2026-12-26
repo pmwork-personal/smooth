@@ -201,7 +201,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
             What::Home
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-apart" | "tray-icons" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-apart" | "tray-drag" | "tray-icons" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -223,7 +223,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" | "tray-apart" => {
+                "tray-bar" | "tray-apart" | "tray-drag" => {
+                    if name == "tray-drag" {
+                        st.tray_drag = Some(crate::state::TrayDrag { key: st.tray[0].pin_key.clone(), to_bar: true, at: 0, away: true, columns: 8, rows: 1 });
+                    }
                     if name != "tray-bar" {
                         st.cfg.bar.zones = [(Island::Status, Zone::Right), (Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left), (Island::Disk, Zone::Left)].into();
                     }

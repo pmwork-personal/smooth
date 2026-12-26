@@ -332,13 +332,17 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let slots = ((ctx.w * 0.25 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     // As far from the next one as the icons are from each other.
-    let arrow = away > 0 || f.open;
+    // One that is being dragged needs it to be put away.
+    let arrow = away > 0 || f.open || st.tray_drag.is_some();
     f.gap(if arrow { 6.0 } else { 5.0 });
     if arrow {
         let open = f.open;
         f.add(32.0, |ui, r| {
             let label = if open { tr("Back to the bar") } else { tr("More icons") };
             let q = r.center(28.0, 30.0);
+            if st.tray_drag.as_ref().is_some_and(|d| d.away) {
+                ui.p.fill(q, 11.0, ui.c.accent.alpha(0.45));
+            }
             // It points where the panel opens.
             ui.p.icon(if (st.cfg.bar.edge == Edge::Bottom) != open { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
             let s = ui.spot(q, label, 11.0, Act::Toggle(What::Quick(Quick::Icons)));

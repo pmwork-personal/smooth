@@ -134,7 +134,7 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (_, Some(id)) if far > ISLAND_DRAG && self.panel() == Some(&What::Start) && !matches!(slot, Slot::Bar(Island::Apps)) => {
+                    (_, Some(id)) if far > ISLAND_DRAG && self.panel() == Some(&What::Start) && !matches!(slot, Slot::Bar(Island::Apps | Island::Status)) => {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
@@ -142,7 +142,8 @@ impl App {
                         self.grab = Grab::Pin(id, slot);
                         self.drag_pin(n, x, y);
                     }
-                    (_, Some(key)) if far > APP_DRAG && self.panel() == Some(&What::Quick(Quick::Icons)) && *slot != Slot::Bar(Island::Apps) => {
+                    // On the bar itself, or in the panel above it.
+                    (_, Some(key)) if far > APP_DRAG && *slot != Slot::Bar(Island::Apps) && (self.is_island(n, *slot) || self.panel() == Some(&What::Quick(Quick::Icons))) => {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
@@ -303,7 +304,7 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = match (&spot, hit) {
-            (Some((Act::Tray(i), _)), Some((win, ..))) if self.point_out(win, *i) => 1300,
+            (Some((Act::Tray(i), _)), Some((win, slot, _))) if self.point_out(win, slot, *i) => 1300,
             _ if calling => 1000,
             _ => 450,
         };
@@ -334,11 +335,11 @@ impl App {
         }
     }
     /// Tell an icon that the pointer is on it. True if its program may open a window now, for which some take a second.
-    fn point_out(&mut self, win: isize, i: usize) -> bool {
+    fn point_out(&mut self, win: isize, slot: Slot, i: usize) -> bool {
         use smooth_platform::tray;
         let (Some(n), Some(icon)) = (self.index(win), self.st.tray.get(i).cloned()) else { return false };
         let before = tray::windows(&icon).into_iter().filter(|w| !self.popups.0.contains(w)).collect();
-        tray::stand(self.screens[n].area(&self.st));
+        tray::stand(self.screens[n].area_of(&self.st, slot));
         tray::point(&icon, self.last.0, self.last.1);
         let may = icon.own_popup() && !self.popups.1.contains(&icon.pin_key);
         self.pointed = Some((icon, before));
@@ -682,7 +683,11 @@ impl App {
         let (key, slot, scale) = (key.clone(), *slot, self.screens[n].scale);
         let Some(s) = self.screens[n].surface(slot) else { return };
         let (lx, ly, w, h) = (x - s.rect.x, y - s.rect.y, s.rect.w, s.rect.h);
-        let to_bar = crate::views::on_the_bar(&self.st, ly, h);
+        // Without the panel there is only the one row, and no glass to paint on outside of it.
+        let closed = self.is_island(n, slot);
+        let (lx, ly) = if closed { (lx.clamp(16.0, (w - 16.0).max(16.0)), h / 2.0) } else { (lx, ly) };
+        let to_bar = closed || crate::views::on_the_bar(&self.st, ly, h);
+        let away = to_bar && arrow(&s.page.out.spots, &key).is_some_and(|r| lx < r.right());
         let before = |r: &Rect| if to_bar { r.cx() < lx } else { r.bottom() <= ly || r.y <= ly && r.cx() < lx };
         let others = s.page.out.spots.iter().filter(|p| p.drag.as_ref().is_some_and(|k| *k != key));
         let at = others.filter(|p| crate::views::on_the_bar(&self.st, p.r.cy(), h) == to_bar && before(&p.r)).count();
@@ -691,7 +696,7 @@ impl App {
             // Room for one more, from the start.
             None => (crate::views::icon_columns(w), crate::views::icon_grid(&self.st, w).1.max((crate::views::bar::tray_rows(&self.st).0.len() + 1).div_ceil(crate::views::icon_columns(w)))),
         };
-        let now = Some(TrayDrag { key: key.clone(), to_bar, at, columns, rows });
+        let now = Some(TrayDrag { key: key.clone(), to_bar, at, away, columns, rows });
         if self.st.tray_drag != now {
             self.st.tray_drag = now;
             self.dirty |= topic::TRAY;
@@ -704,6 +709,9 @@ impl App {
     }
     /// Let go of it: it stays there, or goes back to where it was.
     fn drop_tray(&mut self, n: usize, slot: Slot, keep: bool) {
+        if let Some(d) = self.st.tray_drag.as_mut().filter(|d| d.away) {
+            (d.to_bar, d.at) = (false, usize::MAX);
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.page.held = None);
         let (loose, pinned) = crate::views::bar::tray_rows(&self.st);
         let keys = |v: Vec<usize>| -> Vec<String> { v.into_iter().map(|i| self.st.tray[i].pin_key.clone()).collect() };
@@ -1377,6 +1385,14 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
         }
         None => true,
     }
+}
+
+/// Where the arrow to the notification icons is, for an icon that is being dragged. Behind them can be a number that opens
+/// the same panel.
+fn arrow(spots: &[crate::ui::Spot], dragged: &str) -> Option<Rect> {
+    let first = spots.iter().filter(|s| matches!(s.act, Act::Tray(_)) && s.drag.as_deref() != Some(dragged)).map(|s| s.r.x).reduce(f32::min);
+    let opens = |s: &&crate::ui::Spot| matches!(s.act, Act::Toggle(What::Quick(Quick::Icons)));
+    spots.iter().find(opens).map(|s| s.r).filter(|r| first.is_none_or(|x| r.x < x))
 }
 
 #[cfg(test)]

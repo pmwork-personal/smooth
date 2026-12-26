@@ -507,7 +507,6 @@ All tray icons on the bar = Wszystkie ikony zasobnika na pasku
 As long as none are pinned. Then the others wait behind an arrow = Dopóki żadna nie jest przypięta. Potem pozostałe czekają za strzałką
 More icons = Więcej ikon
 Back to the bar = Wróć do paska
-Drag onto the bar to pin = Przeciągnij na pasek, by przypiąć
 Everything is on the bar = Wszystko jest na pasku
 Pins copied from Windows = Skopiowano przypięte z Windows
 Windows does not tell what is pinned = Windows nie podaje, co jest przypięte
