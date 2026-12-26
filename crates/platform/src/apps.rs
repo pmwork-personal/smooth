@@ -348,10 +348,12 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         }
         at += n;
     }
+    unsafe { shortcut(&SHCreateItemFromIDList::<IShellItem2>(list.as_ptr() as *const ITEMIDLIST).ok()?) }
+}
+fn shortcut(i: &IShellItem2) -> Option<Shortcut> {
     unsafe {
-        let i: IShellItem2 = SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?;
-        let target = prop(&i, &PKEY_Link_TargetParsingPath);
-        let mut id = prop(&i, &PKEY_AppUserModel_ID);
+        let target = prop(i, &PKEY_Link_TargetParsingPath);
+        let mut id = prop(i, &PKEY_AppUserModel_ID);
         if id.is_empty() {
             id = target.clone();
         }
@@ -359,9 +361,49 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         if id.is_empty() {
             id = file.clone();
         }
-        let plain = prop(&i, &PKEY_Link_Arguments).is_empty();
+        let plain = prop(i, &PKEY_Link_Arguments).is_empty();
         (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
     }
+}
+
+/// What is pinned in the Start of Windows, in its order; `None` if Windows does not tell. It takes a second or two.
+/// The file Windows keeps this in is encrypted, and its own command is the only public way to it.
+pub fn start_pins() -> Option<Vec<Shortcut>> {
+    use smooth_core::start::Exported;
+    use std::os::windows::process::CommandExt;
+    let file = std::env::temp_dir().join(format!("smooth-start-{}.json", std::process::id()));
+    let shell = PathBuf::from(std::env::var_os("SystemRoot")?).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    // The path goes in by the environment, so that nothing in it can be taken for a command.
+    let done = std::process::Command::new(shell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", "Export-StartLayout -Path $env:SMOOTH_START"])
+        .env("SMOOTH_START", &file)
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+        .status();
+    let text = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    if !done.ok()?.success() {
+        return None;
+    }
+    // What cannot be read keeps its place, or everything behind it would be counted wrong.
+    let one = |e| match e {
+        Exported::Other => None,
+        Exported::App(id) => Some(Shortcut { id, ..Default::default() }),
+        Exported::Link(path) => {
+            let path = expand(&path);
+            // Games of Steam are links to the web, as far as Windows knows.
+            let url = path.to_lowercase().ends_with(".url").then(|| std::fs::read_to_string(&path).ok()).flatten();
+            if let Some(id) = url.as_deref().and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("URL="))).filter(|u| u.starts_with(STEAM)) {
+                return Some(Shortcut { id: id.into(), file: path, ..Default::default() });
+            }
+            shortcut(&unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(&path), None) }.ok()?)
+        }
+    };
+    Some(smooth_core::start::exported(&text.ok()?).into_iter().map(|e| one(e).unwrap_or_default()).collect())
+}
+/// `%APPDATA%\x` with the folder it stands for.
+fn expand(path: &str) -> String {
+    let named = path.strip_prefix('%').and_then(|p| p.split_once('%'));
+    named.and_then(|(name, rest)| Some(std::env::var(name).ok()? + rest)).unwrap_or_else(|| path.into())
 }
 
 /// Recently used documents, newest first: name and full path.

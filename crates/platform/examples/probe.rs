@@ -44,6 +44,54 @@ fn main() {
                 println!("pins: {:#?}", apps::taskbar_pins());
                 println!("recent: {}", apps::recent(8).len());
             }
+            "start" => {
+                let mut v = apps::installed();
+                v.extend(apps::steam());
+                let all: Vec<(&str, &str, &str)> = v.iter().map(|a| (a.id.as_str(), a.target.as_str(), a.name.as_str())).collect();
+                let found = apps::start_pins().unwrap_or_default();
+                let known = smooth_core::start::known(&found, &all);
+                println!("{} pinned, {} of them apps, {:?}", found.len(), known.iter().filter(|k| !k.is_empty()).count(), t.elapsed());
+                // Tiles that were read before: a name, a tab and an id in each line. Start is not opened for this.
+                if let Some(t) = std::env::var_os("TILES").and_then(|f| std::fs::read_to_string(f).ok()) {
+                    let name = |id: &String| all.iter().find(|a| a.0 == id).map_or(String::new(), |a| a.2.to_string());
+                    let tiles: Vec<_> = t.lines().filter_map(|l| l.split_once('\t')).map(|l| (l.0.to_string(), l.1.to_string())).collect();
+                    for (folder, apps) in smooth_core::start::sort(&known.iter().map(|k| (k.clone(), name(k))).collect::<Vec<_>>(), &tiles).expect("they do not fit together") {
+                        println!("[{folder}] {}", apps.iter().map(name).collect::<Vec<_>>().join(", "));
+                    }
+                    continue;
+                }
+                for id in &known {
+                    println!("{} {id}", all.iter().find(|a| a.0 == id).map_or("(not in the list of apps)", |a| a.2));
+                }
+            }
+            // The same reading as for Start, from windows that are open anyway. Only counts, no contents.
+            "tiles" => {
+                use windows::Win32::UI::Accessibility::*;
+                let ui = start::reader().unwrap();
+                let list = wins::Lister::default().list();
+                for h in taskbar::explorer_bars().into_iter().chain(list.iter().map(|w| util::hwnd(w.hwnd))) {
+                    let Ok(root) = (unsafe { ui.ElementFromHandle(h) }) else { continue };
+                    let ids: std::collections::BTreeSet<String> = unsafe {
+                        let all = root.FindAll(TreeScope_Subtree, &ui.RawViewCondition().unwrap()).unwrap();
+                        (0..all.Length().unwrap().min(400)).filter_map(|i| Some(all.GetElement(i).ok()?.CurrentAutomationId().ok()?.to_string())).filter(|id| !id.is_empty()).collect()
+                    };
+                    let counts: Vec<usize> = ids.iter().filter_map(|id| start::inside(&ui, &root, id).ok()).map(|v| v.len()).collect();
+                    println!("{} ids, {} read, most inside one: {:?}", ids.len(), counts.len(), counts.iter().max());
+                }
+            }
+            "quiet" => {
+                let q = quiet::Quiet::new().expect("no manager");
+                let was = q.on();
+                println!("on: {was:?}, chosen: {:?}", quiet::chosen());
+                // Writes what is there already, so nothing changes.
+                if let Some(on) = was {
+                    println!("the same again: {:?}, then {:?} {:?}", quiet::set(on), q.on(), quiet::chosen());
+                }
+                println!("{:?}", t.elapsed());
+                let t = Instant::now();
+                assert!((0..100).all(|_| q.on() == was));
+                println!("100 looks: {:?}", t.elapsed());
+            }
             "icons" => {
                 for id in
                     apps::taskbar_pins().into_iter().map(|p| p.id).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))
@@ -77,11 +125,23 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample();
+                s.sample(true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(), t.elapsed());
+                let now = s.sample(true);
+                println!("{now:?} in {:?}", t.elapsed());
+                let mut g = vec![];
+                for _ in 0..10 {
+                    wait(300);
+                    let t = Instant::now();
+                    let with = s.sample(true).gpu.map(|g| g.load);
+                    g.push((t.elapsed().as_micros(), with));
+                }
+                println!("again, in µs: {g:?}");
+                let t = Instant::now();
+                s.sample(false);
+                println!("without the card {:?}", t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
             }
@@ -97,6 +157,8 @@ fn main() {
             ),
             "notes" => {
                 let _tx = notify::start(std::sync::Arc::new(|e| match e {
+                    notify::Event::Quiet(on) => println!("do not disturb: {on}"),
+                    notify::Event::Loud => println!("do not disturb stays as it is"),
                     notify::Event::Denied => println!("denied"),
                     notify::Event::All(v, new) => println!("{} notes from {:?}, new {new:?}", v.len(), v.iter().map(|n| &n.app).collect::<Vec<_>>()),
                 }));

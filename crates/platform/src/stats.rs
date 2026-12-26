@@ -30,6 +30,8 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    /// Only when asked for, and if there is one.
+    pub gpu: Option<crate::gpu::Gpu>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -46,6 +48,7 @@ pub struct Sampler {
     drives: std::collections::HashMap<u32, (i64, i64)>,
     per_process: std::collections::HashMap<u32, u64>,
     process_total: u64,
+    gpu: Option<crate::gpu::Meter>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -61,7 +64,8 @@ fn cpu_times() -> (u64, u64) {
 }
 
 impl Sampler {
-    pub fn sample(&mut self) -> Stats {
+    /// `gpu`: look at the graphics card too. That takes longer than all the rest.
+    pub fn sample(&mut self, gpu: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -78,9 +82,18 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
+        if self.gpu.is_none() && gpu {
+            self.gpu = crate::gpu::Meter::new();
+        } else if !gpu {
+            self.gpu = None;
+        }
+        let card = self.gpu.as_ref().and_then(|g| g.read());
+        if card.is_none() {
+            self.gpu = None;
+        }
         let mut disks = disks();
         self.activity(&mut disks);
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up }
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks, down, up, gpu: card }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.

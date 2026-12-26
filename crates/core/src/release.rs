@@ -4,6 +4,8 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
+/// This is a copy with changes of its own: it tells about versions published there, but never installs one over itself.
+pub const FORK: bool = true;
 pub const REPO: &str = "fursonek/smooth";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";

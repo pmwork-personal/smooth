@@ -68,6 +68,13 @@ Three things move on layers of their own, so that they never have to know about 
   and hops.
 - The highlight of a button is squeezed, and a round light clipped to the button spreads from the click. It is thrown away afterwards.
 
+The month in Home opens over the list, and the panel keeps its height. The page is painted as it will be, and for as long as it takes, pieces of that
+picture and of the one before stand in for it (`Folding` in `shell/surface.rs`). All of them follow one number, so the heading, the days and the edge of
+the list cannot drift apart, and a click halfway turns it around where it is.
+
+Quick settings do the same when something else in them is shown whole: a view names the parts that move (`Block`), and `Moving` takes them from one
+arrangement to the next.
+
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
@@ -167,7 +174,12 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are one row in the middle of the screen. A pill that comes out alone takes the middle itself, and slides to its place in the row
+- The pill begins with the button for Start, the time and the number of notifications, always. What it has to say comes after that, and with nothing to say it ends there.
+- What is playing is in the status island, between the tray icons and the network and sound, and so is the weather. The panel they open shows whole what was
+  clicked, the forecast or the player, and the rest in short (`Lead`). It keeps its height: the forecast lies over the brightness and the tiles. Music that is
+  paused leaves the bar after 20 seconds.
+- The islands are in three rows: from the left end of the bar, in the middle of the screen, and up to the right end (`Zone`). One that is dragged goes
+  to the nearest, and an outline shows its place there. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out
@@ -214,8 +226,22 @@ Windows gives other programs the words of a notification but not its picture. Th
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. If that ever stops working, the icon of the app
 is shown instead.
 
+"Do not disturb" is the one of Windows, so that there is only one. It is read officially with every look for notifications; to change it, `platform/quiet.rs`
+uses the undocumented object behind the switch in the settings of Windows.
+
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
+
+## Folders in Start
+
+`core/start.rs` keeps them: a folder is an entry among the pins, `folder:1`, and a list of apps next to them. The pins come from Windows once, by
+`Export-StartLayout`, and again when the settings ask for it. That command leaves out folders and lists their apps in a row, and the file they are in (`start2.bin`) is encrypted. The tiles in
+Start do say what a folder is called and how much is in it, to a screen reader. So `platform/start.rs` opens Start for a second and reads them, and
+`start::sort` counts off the apps of each folder. If the two do not fit together there are no folders, rather than wrong ones.
+This happens once, at the first start, and the pins do not wait for it. How it went is in `start.txt`, next to the settings.
+A bar that hides stays in sight for a few seconds after the start, so that it can be seen to have started.
+
+This copy never installs a version of the original over itself (`release::FORK`); it opens the page of the release instead.
 
 ## Uninstalling
 

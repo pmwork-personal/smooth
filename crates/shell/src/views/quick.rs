@@ -1,15 +1,27 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_glyph, degrees, music_color, net_glyph, percent, sky_glyph, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::i18n::tr;
+use smooth_compose::Align;
+use smooth_core::date::countdown;
+use smooth_core::i18n::{capital, tr, weekday};
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
 
-const W: f32 = 384.0;
+const W: f32 = 400.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+/// The weather and the player, whole and in short.
+const CARD: f32 = 116.0;
+const LINE: f32 = 52.0;
+/// The forecast without its days, and one of them.
+const FORECAST: f32 = 202.0;
+const DAY: f32 = 22.0;
+/// Two rows of tiles, or the mixer.
+const TILES: f32 = 152.0;
+const SLIDER: f32 = 48.0;
+pub const ROUND: f32 = 18.0;
 
 fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
@@ -50,13 +62,82 @@ fn brightness_never_controls_a_different_screen() {
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
 }
 
+#[test]
+fn as_tall_whatever_it_was_opened_for() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+    let mut st = State::new(Default::default(), look);
+    let on = |h| Ctx { apps: 10, monitor: 1, w: 1920.0, h };
+    st.track = Some(smooth_platform::media::Track {
+        app: "p".into(),
+        title: "Song".into(),
+        artist: String::new(),
+        cover: None,
+        playing: true,
+        position: 0.0,
+        duration: 0.0,
+        at: std::time::Instant::now(),
+        can_next: false,
+        can_prev: false,
+        can_seek: false,
+        sources: 1,
+    });
+    // Without the weather, nothing else wants the room.
+    assert!(st.leads() == Lead::Media && shares(&st, on(1400.0)).media == CARD);
+    st.weather = Some(smooth_core::feeds::Weather { temp: 17.0, feels: 15.0, wind: 14.0, humidity: 62.0, sky: smooth_core::feeds::Sky::Partly, day: true, hours: vec![], days: vec![] });
+    let rest = shares(&st, on(1400.0));
+    assert!(st.leads() == Lead::Rest && rest.weather == CARD && rest.media == LINE);
+    st.lead = Lead::Media;
+    let media = shares(&st, on(1400.0));
+    assert!(media.weather == LINE && media.media == CARD && media.total == rest.total);
+    st.lead = Lead::Weather;
+    let sky = shares(&st, on(1400.0));
+    assert!(sky.media == LINE && !sky.rest && sky.total == rest.total);
+    assert!(sky.weather >= FORECAST + 3.0 * DAY);
+    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.5 });
+    assert!(shares(&st, on(1400.0)).weather >= FORECAST + 5.0 * DAY);
+    st.lead = Lead::Rest;
+    let bright = shares(&st, on(1400.0)).total;
+    st.lead = Lead::Weather;
+    assert_eq!(shares(&st, on(1400.0)).total, bright);
+    assert!(shares(&st, on(744.0)).total <= 720.0);
+    // It cannot show what is not there.
+    st.weather = None;
+    assert_eq!(st.leads(), Lead::Media);
+    st.track = None;
+    assert_eq!(st.leads(), Lead::Rest);
+}
+
+/// How much of the first page goes to what.
+struct Shares {
+    weather: f32,
+    media: f32,
+    /// The brightness and the tiles.
+    rest: bool,
+    total: f32,
+}
+/// The panel is as tall whatever it was opened for: what is shown whole takes the room from the others.
+fn shares(st: &State, ctx: Ctx) -> Shares {
+    let has = |b: bool| b as u8 as f32;
+    let (sky, player) = (st.weather.is_some(), st.player());
+    let cards = has(sky) * (CARD + 8.0) + has(player) * (if sky { LINE } else { CARD } + 8.0);
+    let over = has(brightness(st, ctx).is_some()) * SLIDER + TILES;
+    let fixed = PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + SLIDER + 36.0;
+    let total = fixed + cards + over;
+    match st.leads() {
+        Lead::Weather => {
+            // It lies over the brightness and the tiles.
+            let others = fixed + cards - CARD;
+            let weather = (CARD + over).max(FORECAST + 3.0 * DAY).min(ctx.h - 24.0 - others);
+            Shares { weather, media: LINE, rest: false, total: others + weather }
+        }
+        Lead::Media => Shares { weather: LINE, media: CARD, rest: true, total },
+        Lead::Rest => Shares { weather: CARD, media: LINE, rest: true, total },
+    }
+}
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
-        Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
-        }
+        Quick::Main => shares(st, ctx).total,
+        Quick::Icons => PAD * 2.0 + 34.0 + tray(st).len().div_ceil(TRAY_COLS).max(1) as f32 * 42.0,
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -69,6 +150,13 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Icons => {
+            let mut a = a;
+            icons(ui, &mut a);
+            if tray(ui.st).is_empty() {
+                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
+            }
+        }
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -94,7 +182,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     let mut h = a.cut_top(36.0);
     a.cut_top(12.0);
-    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(Quick::Main)));
+    ui.icon_button(h.cut_left(34.0).center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Quick(if ui.st.icons_back { Quick::Icons } else { Quick::Main })));
     h.cut_left(8.0);
     if let Some((on, act)) = switch {
         ui.toggle(h.cut_right(46.0), 0.0, 12.0, on, title, act);
@@ -145,6 +233,26 @@ pub fn mode_name(m: Mode) -> &'static str {
 
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let share = shares(st, ui.ctx);
+    let block = |ui: &mut Ui, id, r, look| ui.out.blocks.push(Block { id, r, look });
+    if st.weather.is_some() {
+        let r = a.cut_top(share.weather);
+        block(ui, 0, r, (share.weather > LINE) as u8);
+        weather(ui, r);
+        a.cut_top(8.0);
+    }
+    if st.player() {
+        let r = a.cut_top(share.media);
+        let whole = share.media > LINE;
+        block(ui, 1, r, whole as u8);
+        if whole {
+            media(ui, r)
+        } else {
+            media_line(ui, r)
+        }
+        a.cut_top(8.0);
+    }
+    let middle = a;
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
@@ -187,46 +295,42 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    block(ui, 2, rect(middle.x, middle.y, middle.w, a.y - middle.y), 0);
     a.cut_top(12.0);
-    if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+    if let Some(s) = brightness(st, ui.ctx).filter(|_| share.rest) {
+        let r = a.cut_top(38.0);
+        block(ui, 5, r, 0);
+        ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
+    block(ui, 6, volume, 0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
     ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
     a.cut_top(10.0);
+    let under = a;
 
     let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
+    let mixer = st.mixer && share.rest;
+    let toggle = ui.icon_button(button, if mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
+    toggle.role = Role::Toggle(mixer);
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
-    let mut tiles = a.cut_top(152.0);
-    if st.mixer {
+    let mut tiles = a.cut_top(if share.rest { TILES } else { 0.0 });
+    if mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
         ui.out.body = Some((tiles, session_height(st)));
-    } else {
+    } else if share.rest {
         shortcuts(ui, tiles);
     }
-    let icons = tray(st);
-    if !icons.is_empty() {
-        let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
-        let label = tr("Pin icons");
-        let width = ui.p.measure(label, 13.0, 600) + 40.0;
-        ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
-        ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
-        for row in icons.chunks(TRAY_COLS) {
-            for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                tray_icon(ui, *i, r.center(38.0, 38.0));
-            }
-        }
-        a.cut_top(8.0);
+    if share.rest {
+        block(ui, 3, rect(under.x, under.y, under.w, a.y - under.y), 0);
     }
     let mut foot = a.cut_top(36.0);
+    block(ui, 4, foot, 0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
@@ -242,11 +346,212 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+/// Every notification icon, and the way to choose those on the bar.
+fn icons(ui: &mut Ui, a: &mut Rect) {
+    let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
+    let label = tr("Pin icons");
+    let width = ui.p.measure(label, 13.0, 600) + 40.0;
+    ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
+    ui.text(tr("In the background"), heading, 12.5, 600, ui.c.dim);
+    a.cut_top(6.0);
+    for row in tray(ui.st).chunks(TRAY_COLS) {
+        for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
+            tray_icon(ui, *i, r.center(38.0, 38.0));
+        }
+    }
+}
+/// The weather now. In short it is one line, and what the panel was opened for has the forecast under it.
+fn weather(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(w) = &st.weather else { return };
+    let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let open = st.leads() == Lead::Weather;
+    ui.p.fill(r, ROUND, c.card);
+    let s = ui.spot(rect(r.x, r.y, r.w, r.h.min(CARD)), tr("Weather"), ROUND, Act::Show(if open { Lead::Rest } else { Lead::Weather }));
+    s.role = Role::Toggle(open);
+    s.detail = format!("{}, {}", degrees(st, w.temp), sky_name(w.sky));
+    let left = |size| Ui::style(size, 400, c.text, Align::Left);
+    let mut a = r.inset(14.0, 0.0);
+    let more = if open { g::UP } else { g::DOWN };
+    if r.h < CARD {
+        ui.p.text(sky_glyph(w.sky, w.day), a.cut_left(32.0), left(21.0));
+        let temp = degrees(st, w.temp);
+        let width = ui.p.measure(&temp, 16.0, 600) + 10.0;
+        ui.text(&temp, a.cut_left(width), 16.0, 600, c.text);
+        ui.p.icon(more, a.cut_right(16.0), 10.0, c.dim);
+        a.cut_right(6.0);
+        let width = ui.p.measure(town, 12.5, 400).min(a.w * 0.5) + 2.0;
+        ui.right(town, a.cut_right(width), 12.5, 400, c.dim);
+        return ui.text(sky_name(w.sky), a, 12.5, 400, c.dim);
+    }
+    a = r.inset(14.0, 12.0);
+    let mut h = a.cut_top(56.0);
+    ui.p.icon(more, h.cut_right(16.0), 10.0, c.dim);
+    h.cut_right(6.0);
+    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(52.0), left(36.0));
+    ui.text(&degrees(st, w.temp), h.cut_left(78.0), 32.0, 600, c.text);
+    ui.right(town, rect(h.x, h.y + 7.0, h.w, 22.0), 14.5, 600, c.text);
+    ui.right(sky_name(w.sky), rect(h.x, h.y + 28.0, h.w, 18.0), 12.5, 400, c.dim);
+    a.cut_top(6.0);
+    let row = a.cut_top(24.0).columns(3, 4.0);
+    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
+        let lw = ui.p.measure(l, 12.0, 400) + 5.0;
+        ui.text(l, r, 12.0, 400, c.faint);
+        ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
+    }
+    if !open {
+        return;
+    }
+    a.cut_top(6.0);
+    let hours = a.cut_top(82.0);
+    ui.card(hours);
+    for (r, (h, t, s, rain)) in hours.inset(6.0, 5.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
+        // "10:00 AM" would touch its neighbours.
+        let time = st.clock(*h as i64 * 60);
+        ui.center(&if st.h24() { time } else { time.replace(":00", "") }, rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
+        ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 17.0, r.w, 24.0), Ui::style(17.0, 400, c.text, Align::Center));
+        ui.center(&degrees(st, *t), rect(r.x, r.y + 41.0, r.w, 18.0), 13.0, 600, c.text);
+        ui.center(&if *rain >= 10.0 { format!("{rain:.0}%") } else { String::new() }, rect(r.x, r.y + 58.0, r.w, 14.0), 10.5, 400, c.accent);
+    }
+    a.cut_top(4.0);
+    let n = ((a.h / DAY + 0.01) as usize).clamp(1, 7).min(w.days.len());
+    let tall = a.h / n.max(1) as f32;
+    let (lo, hi) = w.days.iter().take(n).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
+    for (n, (d, l, h, s)) in w.days.iter().take(n).enumerate() {
+        let mut r = a.cut_top(tall);
+        let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.weekday())) };
+        ui.text(&name, r.cut_left(96.0), 13.0, 400, c.text);
+        ui.p.text(sky_glyph(*s, true), r.cut_left(34.0), Ui::style(15.0, 400, c.text, Align::Center));
+        ui.right(&degrees(st, *l), r.cut_left(38.0), 12.5, 400, c.dim);
+        ui.right(&degrees(st, *h), r.cut_right(36.0), 12.5, 600, c.text);
+        let b = rect(r.x + 10.0, r.cy() - 2.5, r.w - 14.0, 5.0);
+        let k = (hi - lo).max(1.0);
+        ui.p.fill(b, 2.5, c.track);
+        ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
+    }
+}
+fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
+    use smooth_core::feeds::Sky::*;
+    match s {
+        Clear => tr("Clear"),
+        Partly => tr("Partly cloudy"),
+        Cloudy => tr("Cloudy"),
+        Fog => tr("Fog"),
+        Rain => tr("Rain"),
+        Snow => tr("Snow"),
+        Storm => tr("Storm"),
+    }
+}
+
+/// The player in short: what plays, and the keys.
+fn media_line(ui: &mut Ui, r: Rect) {
+    use smooth_platform::media::Cmd;
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let tint = music_color(st);
+    ui.p.fill_gradient(r, ROUND, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    let s = ui.spot(r, tr("Music"), ROUND, Act::Show(Lead::Media));
+    s.detail = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
+    let mut a = r.inset(9.0, 0.0);
+    let cover = a.cut_left(34.0).center(34.0, 34.0);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, cover, 9.0, 1.0),
+        None => ui.picture(&IconRef::App(t.app.clone()), cover.center(28.0, 28.0)),
+    }
+    a.cut_left(11.0);
+    let (glyph, label) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+    for (on, glyph, label, cmd) in [(t.can_next, g::NEXT, tr("Next"), Cmd::Next), (true, glyph, label, Cmd::Toggle), (t.can_prev, g::PREV, tr("Previous"), Cmd::Prev)] {
+        if on {
+            ui.icon_button(a.cut_right(32.0).center(30.0, 30.0), glyph, label, Act::Media(cmd));
+        }
+    }
+    a.cut_right(8.0);
+    if t.artist.is_empty() {
+        return ui.text(&t.title, a, 13.0, 600, c.text);
+    }
+    ui.text(&t.title, rect(a.x, a.cy() - 18.0, a.w, 19.0), 13.0, 600, c.text);
+    ui.text(&t.artist, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+}
+
+/// The player.
+fn media(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let tint = music_color(st);
+    ui.p.fill_gradient(r, ROUND, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    let mut a = r.inset(12.0, 12.0);
+    let cover = a.cut_left(92.0);
+    if st.weather.is_some() {
+        ui.spot(cover, tr("Music"), 13.0, Act::Show(Lead::Rest)).role = Role::Toggle(true);
+    }
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        None => {
+            ui.p.fill(cover, 13.0, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
+        }
+    }
+    a.cut_left(14.0);
+    let mut top = a.cut_top(40.0);
+    if t.sources > 1 {
+        let b = top.cut_right(30.0);
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    }
+    ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
+    ui.text(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    let mut keys = a.cut_bottom(32.0);
+    let now = t.now();
+    if t.duration > 0.0 {
+        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
+        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+        let v = (now / t.duration) as f32;
+        ui.p.fill(bar, 2.0, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+        if t.can_seek {
+            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
+        }
+        let w = 56.0;
+        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+    }
+    use smooth_platform::media::Cmd;
+    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+pub(super) fn transport_keys(
+    ui: &mut Ui,
+    keys: Rect,
+    playing: bool,
+    prev: Option<smooth_platform::media::Cmd>,
+    toggle: Option<smooth_platform::media::Cmd>,
+    next: Option<smooth_platform::media::Cmd>,
+) {
+    let c = ui.c;
+    let m = keys.center(128.0, 32.0);
+    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
+    if let Some(cmd) = prev {
+        ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));
+    }
+    if let Some(cmd) = toggle {
+        ui.p.circle(k.cx(), k.cy(), 16.0, c.text);
+        let ink = if c.dark { smooth_core::color::rgb(0x111114) } else { smooth_core::color::Color::WHITE };
+        ui.p.icon(if playing { g::PAUSE } else { g::PLAY }, k, 14.0, ink);
+        ui.spot(k, if playing { tr("Pause") } else { tr("Play") }, 16.0, Act::Media(cmd));
+    }
+    if let Some(cmd) = next {
+        ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(cmd));
+    }
+}
+
 fn shortcuts(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
     let tiles: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        (if st.do_not_disturb() { g::BELL_OFF } else { g::BELL }, tr("Quiet"), Some(st.do_not_disturb()), Act::Quiet(!st.do_not_disturb())),
         (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
         (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;

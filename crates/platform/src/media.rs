@@ -1,9 +1,9 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -241,6 +241,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
         let mut song = (String::new(), String::new(), None);
+        // Browsers tell the title first and the picture later, and some never say that it changed: look again a few times.
+        let mut again: Vec<Instant> = vec![];
+        let mut covers = smooth_core::covers::Covers::default();
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
@@ -297,10 +300,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
-                        let new = p.Thumbnail().ok().and_then(|t| cover(&t));
+                        let album = p.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
+                        let new = p.Thumbnail().ok().and_then(|t| cover(&t)).filter(|c| covers.belongs(&title, &artist, &album, c.mark()));
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
                         let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
                         if !keep {
+                            if song.0 != title || song.1 != artist {
+                                again = [45, 20, 9, 4, 1].map(|s| Instant::now() + Duration::from_secs(s)).into();
+                            }
                             song = (title, artist, new.map(Arc::new));
                         }
                     }
@@ -313,9 +320,19 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
-                Ok(c) => c,
-                Err(_) => break,
+            cmd = match again.last() {
+                Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
+                    Ok(c) => c,
+                    Err(RecvTimeoutError::Timeout) => {
+                        again.pop();
+                        Cmd::Song
+                    }
+                    Err(_) => break,
+                },
+                None => match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                },
             };
             // Players announce every change several times over.
             while cmd == Cmd::Changed {

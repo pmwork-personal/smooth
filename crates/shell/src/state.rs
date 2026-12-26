@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Island, Zone};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -36,7 +36,6 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
-    Weather,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -50,6 +49,8 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    /// Only the notification icons.
+    Icons,
     Tray,
     Wifi,
     Bluetooth,
@@ -61,6 +62,7 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartFolder(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -91,15 +93,38 @@ impl Page {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
-    #[default]
     Stash,
     Todo,
+    #[default]
     Notes,
+}
+
+/// What quick settings were opened for. That is shown whole, and the others in short.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lead {
+    /// The network and the sound.
+    #[default]
+    Rest,
+    /// The forecast, over the tiles.
+    Weather,
+    Media,
+}
+
+/// What Home was opened for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Front {
+    /// The bell: a long list.
+    #[default]
+    Notes,
+    /// The time: the whole month, over most of the list.
+    Day,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    /// The name of the open folder of Start.
+    Folder,
     Todo,
     Agenda,
     Timer,
@@ -153,6 +178,10 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    /// Show what is in a folder of Start, or leave it.
+    StartFolder(Option<String>),
+    /// Copy the pins from the Start of Windows.
+    StartCopy,
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -184,6 +213,13 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    /// Open quick settings for this, or show it whole in them.
+    Quick(Lead),
+    Show(Lead),
+    /// Open Home, with this in front.
+    Home(Front),
+    /// Turn "Do not disturb" on or off.
+    Quiet(bool),
     CopyCode,
     Day(Date),
     Month,
@@ -318,6 +354,9 @@ pub struct Shot {
 }
 
 /// What the pill is showing while closed; the first that applies.
+/// How long the pill still shows music after it was paused.
+const PAUSED: Duration = Duration::from_secs(20);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
@@ -327,7 +366,6 @@ pub enum Pill {
     Shot,
     Code,
     Timer,
-    Media,
     Next(usize),
     Idle,
 }
@@ -357,12 +395,18 @@ pub struct State {
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
+    /// "Do not disturb" of Windows; `None` where it does not say.
+    pub hushed: Option<bool>,
+    /// Paused music is shown until then.
+    pub music_until: Option<Instant>,
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
+    /// The page to pin icons on was opened from the one with only the icons.
+    pub icons_back: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
@@ -372,6 +416,7 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -384,6 +429,10 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// The open folder of Start.
+    pub folder: Option<String>,
+    /// An island being dragged, and the zone it would go to.
+    pub moving: Option<(Island, Zone)>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -403,6 +452,8 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    pub front: Front,
+    pub lead: Lead,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -448,11 +499,14 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            hushed: None,
+            music_until: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
+            icons_back: false,
             net: Default::default(),
             battery: None,
             screens: vec![],
@@ -461,6 +515,7 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -470,6 +525,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            folder: None,
+            moving: None,
             weather: None,
             towns: vec![],
             events: vec![],
@@ -485,8 +542,10 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab: Tab::Notes,
             day: Date::of(now),
+            front: Front::Notes,
+            lead: Lead::Rest,
             month: false,
             drafts: Default::default(),
             field: None,
@@ -578,6 +637,33 @@ impl State {
             own
         }
     }
+    /// Something else is playing, or nothing. What has just been paused stays at hand for a moment.
+    pub fn plays(&mut self, new: Option<os::media::Track>) {
+        let was = self.track.as_ref().is_some_and(|t| t.playing);
+        if new.as_ref().is_some_and(|t| t.playing) {
+            self.music_until = None;
+        } else if was {
+            self.music_until = Some(Instant::now() + PAUSED);
+        }
+        self.track = new;
+    }
+    /// Is there something to play, and is the player wanted?
+    pub fn player(&self) -> bool {
+        self.cfg.home.media && self.track.is_some()
+    }
+    /// What quick settings show whole. Alone, the player has the room to itself.
+    pub fn leads(&self) -> Lead {
+        match self.lead {
+            Lead::Weather if self.weather.is_some() => Lead::Weather,
+            Lead::Media if self.player() => Lead::Media,
+            _ if self.weather.is_none() && self.player() => Lead::Media,
+            _ => Lead::Rest,
+        }
+    }
+    /// What the bar shows of it: a song that plays, or has just been paused.
+    pub fn music(&self) -> Option<&os::media::Track> {
+        self.track.as_ref().filter(|t| t.playing || self.music_until.is_some_and(|t| t > Instant::now()))
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -593,14 +679,10 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
         } else if let Some(i) = self.next_event() {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
         } else {
             Pill::Idle
         }
@@ -639,6 +721,10 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// Banners are held back. Ours follow Windows, and have a switch of their own where it does not say.
+    pub fn do_not_disturb(&self) -> bool {
+        self.hushed.unwrap_or(false) || self.cfg.alerts.do_not_disturb
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

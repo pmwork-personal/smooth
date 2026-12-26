@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::state::{Field, Lead, State, What};
+use crate::ui::{draw_sprite, Block, Ctx, Drawn, Fold, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -10,7 +10,7 @@ use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -224,6 +224,30 @@ pub enum Poke {
 pub const LEAP: f32 = 15.0;
 pub const STEP: f32 = 6.0;
 
+/// The month on its way open or closed. The page is painted as it will be, and these are pieces of that picture and of the
+/// one before it. They stand in for it until everything has arrived.
+struct Folding {
+    group: ContainerVisual,
+    /// 0 is open, 1 is closed. Everything that moves follows from this one number.
+    at: Animated,
+    until: Instant,
+    /// How far the heading goes, in pixels.
+    way: f32,
+    /// The longer list, while the heading goes over it.
+    list: Option<ContainerVisual>,
+    _before: Layer,
+}
+
+/// Quick settings on their way from one arrangement to another, out of pieces like the month.
+struct Moving {
+    group: ContainerVisual,
+    /// From 0 to 1.
+    at: Animated,
+    from: Lead,
+    until: Instant,
+    _before: Layer,
+}
+
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
 pub struct Page {
@@ -232,6 +256,9 @@ pub struct Page {
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
+    folding: Option<Folding>,
+    moving: Option<Moving>,
+    lead: Lead,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -261,6 +288,9 @@ impl Page {
             chrome,
             size: Rect::default(),
             body: None,
+            folding: None,
+            moving: None,
+            lead: Lead::Rest,
             hover: None,
             ring: None,
             focus: None,
@@ -294,7 +324,8 @@ impl Page {
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
         let p = px(at, k);
-        if (p.w, p.h) != (self.size.w, self.size.h) {
+        let sized = (p.w, p.h) != (self.size.w, self.size.h);
+        if sized {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
@@ -303,13 +334,35 @@ impl Page {
                 self.drop_part(&f.visual);
             }
         }
+        // Opened or closed since: what it looked like is still needed.
+        let turns = self.out.fold.filter(|f| f.open != cx.st.month && !sized && !swap);
+        let lead = std::mem::replace(&mut self.lead, cx.st.leads());
+        let moves = lead != self.lead && !self.out.blocks.is_empty() && !sized && !swap;
+        let before = match turns {
+            _ if turns.is_some() || moves => {
+                let next = cx.gfx.layer()?;
+                let kids = self.root.Children()?;
+                kids.InsertAtBottom(&next.visual)?;
+                kids.Remove(&self.chrome.visual)?;
+                Some(std::mem::replace(&mut self.chrome, next))
+            }
+            _ => None,
+        };
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
-        self.out = out;
+        let was = std::mem::replace(&mut self.out, out);
+        let folds = match (turns, self.out.fold, before) {
+            (Some(was), Some(now), Some(before)) => self.unfold(cx, before, was, now)?,
+            (None, _, Some(before)) => {
+                self.rearrange(cx, before, lead, &was.blocks)?;
+                None
+            }
+            _ => None,
+        };
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
@@ -324,9 +377,31 @@ impl Page {
                             self.retire(cx, old)?;
                         }
                     } else if let Some(old) = was {
-                        self.drop_part(&old.clip);
                         b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        glide(&b.scroller, 0.0, -(old.scroll * k).round(), None)?;
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), folds.map(|f| f.1).filter(|_| b.scroll != old.scroll))?;
+                        match (folds, &mut self.folding) {
+                            // The heading comes down, and uncovers more of the list.
+                            (Some((from, spring)), Some(f)) if area.h > old.area.h => {
+                                let clip = cx.gfx.compositor.CreateInsetClip()?;
+                                go(&clip, h!("BottomInset"), Some((1.0 - from) * f.way), 0.0, Some(spring), Duration::ZERO)?;
+                                b.clip.SetClip(&clip)?;
+                                self.drop_part(&old.clip);
+                            }
+                            // It goes up, and covers what the new list no longer shows.
+                            (Some((from, spring)), Some(f)) => {
+                                let clip = cx.gfx.compositor.CreateInsetClip()?;
+                                clip.SetTopInset(((area.h - 26.0) * k).round().max(0.0))?;
+                                go(&clip, h!("BottomInset"), Some((1.0 - from) * f.way), f.way, Some(spring), Duration::ZERO)?;
+                                old.clip.SetClip(&clip)?;
+                                self.gone.push((self.root.clone(), old.clip.cast()?, f.until));
+                                f.list = Some(old.clip);
+                            }
+                            _ => self.drop_part(&old.clip),
+                        }
+                    }
+                    if moves && !swap {
+                        fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), cx.motion.content_in())?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
@@ -429,6 +504,174 @@ impl Page {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Open or close the month: the heading slides, the days come out from under it above and below the week that was there,
+    /// and that week goes to its place among them. Returns where on that way it starts, and the spring it is on.
+    fn unfold(&mut self, cx: &Cx, before: Layer, was: Fold, now: Fold) -> Result<Option<(f32, Spring)>> {
+        let to = if now.open { 0.0 } else { 1.0 };
+        let mut at = Animated::new(1.0 - to);
+        if let Some(f) = self.folding.take() {
+            at = f.at;
+            self.drop_part(&f.group);
+            if let Some(l) = &f.list {
+                self.drop_part(l);
+            }
+        }
+        self.chrome.visual.SetIsVisible(true)?;
+        // Where it goes it has to stop: a heading that swings would tear off the days.
+        let Some(spring) = cx.motion.panel().map(|s| Spring::new(s.omega, 1.0)) else { return Ok(None) };
+        let time = Instant::now();
+        let from = at.value(time);
+        at.go(time, to, Some(spring));
+
+        let c = &cx.gfx.compositor;
+        let y = |v: f32| (v * cx.scale).round();
+        let (w, h) = (self.size.w, self.size.h);
+        let (open, closed, month) = if now.open { (now, was, &self.chrome) } else { (was, now, &before) };
+        let way = y(closed.top) - y(open.top);
+        let group = c.CreateContainerVisual()?;
+        group.SetSize(Vector2 { X: w, Y: h })?;
+        // A part of a picture, from one height to another.
+        let piece = |l: &Layer, top: f32, bottom: f32| -> Result<(SpriteVisual, InsetClip)> {
+            let (v, clip) = (c.CreateSpriteVisual()?, c.CreateInsetClip()?);
+            v.SetSize(Vector2 { X: w, Y: h })?;
+            v.SetBrush(l.brush())?;
+            clip.SetTopInset(top)?;
+            clip.SetBottomInset(h - bottom)?;
+            v.SetClip(&clip)?;
+            Ok((v, clip))
+        };
+        let run = |o: &CompositionObject, name: &HSTRING, f: &dyn Fn(f32) -> f32| go(o, name, Some(f(from)), f(to), Some(spring), Duration::ZERO);
+        let kids = group.Children()?;
+
+        let (above, clip) = piece(&self.chrome, 0.0, y(now.top))?;
+        if !now.open {
+            // The heading is still up there, and must not lie on what comes out from under it.
+            run(&clip.cast()?, h!("BottomInset"), &|q| h - y(open.top) - q * way)?;
+        }
+        kids.InsertAtTop(&above)?;
+        kids.InsertAtTop(&piece(&self.chrome, y(now.end), h)?.0)?;
+
+        let days = c.CreateContainerVisual()?;
+        days.SetSize(Vector2 { X: w, Y: h })?;
+        let clip = c.CreateInsetClip()?;
+        clip.SetBottomInset(h - y(now.end))?;
+        run(&clip.cast()?, h!("TopInset"), &|q| y(open.rows) + q * way)?;
+        days.SetClip(&clip)?;
+        let (rows, _) = piece(month, y(open.rows), y(open.end))?;
+        run(&rows.cast()?, h!("Offset.Y"), &|q| q * (y(closed.rows) - y(open.row)))?;
+        days.Children()?.InsertAtTop(&rows)?;
+        kids.InsertAtTop(&days)?;
+
+        let (heading, _) = piece(&self.chrome, y(now.top), y(now.rows))?;
+        run(&heading.cast()?, h!("Offset.Y"), &|q| (q - to) * way)?;
+        kids.InsertAtTop(&heading)?;
+
+        self.root.Children()?.InsertAbove(&group, &self.chrome.visual)?;
+        self.chrome.visual.SetIsVisible(false)?;
+        self.folding = Some(Folding { group, at, until: time + Duration::from_secs_f32(spring.settle(0.0005) * 1.3), way, list: None, _before: before });
+        Ok(Some((from, spring)))
+    }
+
+    /// Something else is shown whole: the parts slide to their places and grow or shrink on the way.
+    fn rearrange(&mut self, cx: &Cx, before: Layer, from: Lead, was: &[Block]) -> Result<()> {
+        let mut at = Animated::new(0.0);
+        let time = Instant::now();
+        if let Some(m) = self.moving.take() {
+            self.drop_part(&m.group);
+            // Back again before it got there.
+            if m.from == self.lead {
+                at = Animated::new(1.0 - m.at.value(time));
+            }
+        }
+        self.chrome.visual.SetIsVisible(true)?;
+        let Some(spring) = cx.motion.panel().map(|s| Spring::new(s.omega, 1.0)) else { return Ok(()) };
+        let start = at.value(time);
+        at.go(time, 1.0, Some(spring));
+
+        let c = &cx.gfx.compositor;
+        let (w, h) = (self.size.w, self.size.h);
+        let group = c.CreateContainerVisual()?;
+        group.SetSize(Vector2 { X: w, Y: h })?;
+        let kids = group.Children()?;
+        let now = &self.out.blocks;
+        let find = |l: &[Block], id: u8| l.iter().find(|b| b.id == id).copied();
+        let run = |o: &CompositionObject, name: &HSTRING, a: f32, b: f32| go(o, name, Some(a + (b - a) * start), b, Some(spring), Duration::ZERO);
+        // A part of a picture, in its place there.
+        let piece = |l: &Layer, r: Rect| -> Result<SpriteVisual> {
+            let (v, clip) = (c.CreateSpriteVisual()?, c.CreateInsetClip()?);
+            v.SetSize(Vector2 { X: w, Y: h })?;
+            v.SetBrush(l.brush())?;
+            clip.SetTopInset(r.y)?;
+            clip.SetBottomInset(h - r.bottom())?;
+            v.SetClip(&clip)?;
+            Ok(v)
+        };
+        let fading = cx.motion.content_in() * 2;
+        // What is only in one of the two goes with the volume, and under the foot.
+        let place = |l: &[Block], id: u8| find(l, id).map(|b| px(b.r, cx.scale));
+        let way = match (place(was, 6), place(now, 6)) {
+            (Some(a), Some(b)) => b.y - a.y,
+            _ => 0.0,
+        };
+        let foot = place(now, 4).map_or(h, |r| r.y);
+        for b in was.iter().chain(now.iter().filter(|b| find(was, b.id).is_none())) {
+            let holder = c.CreateContainerVisual()?;
+            holder.SetSize(Vector2 { X: w, Y: h })?;
+            let (a, b) = (find(was, b.id), find(now, b.id));
+            if let (Some(a), Some(b)) = (a, b) {
+                let (ra, rb) = (px(a.r, cx.scale), px(b.r, cx.scale));
+                // The window it is seen through grows, and keeps its corners round.
+                let geo = c.CreateRoundedRectangleGeometry()?;
+                let round = if ra.h == rb.h { 0.0 } else { views::ROUND * cx.scale };
+                geo.SetCornerRadius(Vector2 { X: round, Y: round })?;
+                geo.SetOffset(Vector2 { X: rb.x, Y: 0.0 })?;
+                geo.SetSize(Vector2 { X: rb.w, Y: rb.h })?;
+                run(&geo.cast()?, h!("Size.Y"), ra.h, rb.h)?;
+                holder.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+                run(&holder.cast()?, h!("Offset.Y"), ra.y, rb.y)?;
+                let old = (&before, ra);
+                let new = (&self.chrome, rb);
+                let show = |(l, r): (&Layer, Rect)| -> Result<SpriteVisual> {
+                    let v = piece(l, r)?;
+                    v.SetOffset(Vector3 { X: 0.0, Y: -r.y, Z: 0.0 })?;
+                    holder.Children()?.InsertAtTop(&v)?;
+                    Ok(v)
+                };
+                if a.look == b.look {
+                    show(if ra.h > rb.h { old } else { new })?;
+                } else {
+                    fade(&show(old)?, Some(1.0 - start), 0.0, fading, Duration::ZERO)?;
+                    fade(&show(new)?, Some(start), 1.0, fading, Duration::ZERO)?;
+                }
+            } else {
+                let clip = c.CreateInsetClip()?;
+                clip.SetBottomInset(h - foot)?;
+                // The brightness is only seen in the gap that opens above the volume.
+                if a.or(b).is_some_and(|b| b.id == 5) {
+                    let above = |l: &[Block]| place(l, 2).map_or(0.0, |r| r.bottom());
+                    let below = |l: &[Block]| h - place(l, 6).map_or(h, |r| r.y);
+                    run(&clip.cast()?, h!("TopInset"), above(was), above(now))?;
+                    run(&clip.cast()?, h!("BottomInset"), below(was), below(now))?;
+                }
+                holder.SetClip(&clip)?;
+                let (l, r, from, to, seen) = match (a, b) {
+                    (Some(a), _) => (&before, px(a.r, cx.scale), 0.0, way, 0.0),
+                    (_, Some(b)) => (&self.chrome, px(b.r, cx.scale), -way, 0.0, 1.0),
+                    _ => continue,
+                };
+                let v = piece(l, r)?;
+                run(&v.cast()?, h!("Offset.Y"), from, to)?;
+                fade(&v, Some(1.0 - seen + (2.0 * seen - 1.0) * start), seen, fading, Duration::ZERO)?;
+                holder.Children()?.InsertAtTop(&v)?;
+            }
+            kids.InsertAtTop(&holder)?;
+        }
+        self.root.Children()?.InsertAbove(&group, &self.chrome.visual)?;
+        self.chrome.visual.SetIsVisible(false)?;
+        self.moving = Some(Moving { group, at, from, until: time + Duration::from_secs_f32(spring.settle(0.0005) * 1.3), _before: before });
         Ok(())
     }
 
@@ -755,6 +998,18 @@ impl Page {
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
     fn tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.folding.as_ref().is_some_and(|f| now >= f.until) {
+            if let Some(f) = self.folding.take() {
+                self.drop_part(&f.group);
+                let _ = self.chrome.visual.SetIsVisible(true);
+            }
+        }
+        if self.moving.as_ref().is_some_and(|m| now >= m.until) {
+            if let Some(m) = self.moving.take() {
+                self.drop_part(&m.group);
+                let _ = self.chrome.visual.SetIsVisible(true);
+            }
+        }
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
             if now >= *t {
@@ -762,7 +1017,7 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        self.gone.iter().map(|g| g.2).chain(self.folding.as_ref().map(|f| f.until)).chain(self.moving.as_ref().map(|m| m.until)).min()
     }
 }
 

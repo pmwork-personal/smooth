@@ -2,7 +2,9 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_core::start::{self, Folder};
 use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -19,6 +21,33 @@ pub fn pinned(st: &State) -> Vec<String> {
         Some(p) => p.clone(),
         None => st.pins().to_vec(),
     }
+}
+/// The folder that is open.
+fn open(st: &State) -> Option<&Folder> {
+    st.folder.as_ref().and_then(|id| start::folder(&st.cfg.bar.start_folders, id))
+}
+/// A change to what is pinned.
+pub fn arrange(st: &State, f: impl Fn(&mut Vec<String>, &mut Vec<Folder>) + 'static) -> Act {
+    let now = pinned(st);
+    Act::Set(Rc::new(move |c| c.bar.arrange(&now, &f)))
+}
+/// What the menu of an app says about folders.
+pub fn folder_items(st: &State, id: &str) -> Vec<(char, String, Act)> {
+    let folders = &st.cfg.bar.start_folders;
+    let home = start::home(folders, id);
+    let mut v = vec![];
+    if home.is_some() {
+        let app = id.to_string();
+        v.push((g::BACK, tr("Take out of the folder").into(), arrange(st, move |p, f| start::take_out(p, f, &app))));
+    }
+    // With more of them than that, dragging is easier than reading.
+    for f in folders.iter().filter(|f| home.is_none_or(|h| h.id != f.id)).take(10) {
+        let (app, to) = (id.to_string(), f.id.clone());
+        v.push((g::FOLDER, tr("Move to {}").replace("{}", &f.name), arrange(st, move |p, f| start::put(p, f, &app, &to))));
+    }
+    let app = id.to_string();
+    v.push((g::ADD, tr("New folder").into(), arrange(st, move |p, f| drop(start::gather(p, f, tr("New folder"), std::slice::from_ref(&app))))));
+    v
 }
 /// The apps listed below the pins.
 fn listed(st: &State) -> &[smooth_platform::apps::App] {
@@ -58,10 +87,18 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
+    if open(st).is_some() {
+        let mut head = a.cut_top(44.0);
+        ui.icon_button(head.cut_left(36.0).center(36.0, 36.0), g::BACK, tr("All pins"), Act::StartFolder(None));
+        head.cut_left(8.0);
+        ui.field(head.center(head.w, 36.0), Field::Folder, tr("Name of the folder"), None, 14.0);
+        a.cut_top(8.0);
+    }
+    let all = 30.0
         + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    let list = open(st).map_or(all, |f| f.apps.len().div_ceil(COLS) as f32 * TILE);
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -90,10 +127,31 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
-    let name = ui.st.app_name(id);
+/// Its first four apps, in small.
+fn folder(ui: &mut Ui, q: Rect, f: &Folder) {
+    let inside = f.apps.iter().map(|a| ui.st.app_name(a)).collect::<Vec<_>>().join(", ");
+    let s = ui.spot(q, &f.name, 16.0, Act::StartFolder(Some(f.id.clone())));
+    s.alt = Act::Open(What::Menu(Menu::StartFolder(f.id.clone())));
+    s.drag = Some(f.id.clone());
+    s.detail = inside;
+    let b = rect(q.cx() - 23.0, q.y + 9.0, 46.0, 46.0);
+    ui.p.fill(b, 13.0, ui.c.track);
+    for (n, id) in f.apps.iter().take(4).enumerate() {
+        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s);
+        ui.picture(&IconRef::App(key.clone()), rect(b.x + 5.0 + (n % 2) as f32 * 19.0, b.y + 5.0 + (n / 2) as f32 * 19.0, 17.0, 17.0));
+    }
+    ui.center(&f.name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+}
+/// `pin`: it can be dragged to another place.
+fn tile(ui: &mut Ui, r: Rect, id: &str, pin: bool) {
     let q = r.inset(4.0, 3.0);
-    ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    if let Some(f) = start::folder(&ui.st.cfg.bar.start_folders, id) {
+        return folder(ui, q, f);
+    }
+    let name = ui.st.app_name(id);
+    let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
+    s.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    s.drag = pin.then(|| id.into());
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
@@ -102,6 +160,14 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if let Some(f) = open(st) {
+        for row in f.apps.chunks(COLS) {
+            for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+                tile(ui, r, id, true);
+            }
+        }
+        return;
+    }
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
@@ -109,7 +175,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in pins.chunks(COLS) {
         for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
+            tile(ui, r, id, true);
         }
     }
     if recent(st) > 0 {
@@ -131,7 +197,7 @@ pub fn body(ui: &mut Ui) {
     }
     for row in listed(st).chunks(COLS) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+            tile(ui, r, &app.id, false);
         }
     }
 }

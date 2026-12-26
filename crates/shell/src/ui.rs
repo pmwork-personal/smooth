@@ -26,6 +26,7 @@ pub mod g {
     pub const NEXT: char = '\u{F8AD}';
     pub const PREV: char = '\u{F8AC}';
     pub const BELL: char = '\u{EA8F}';
+    pub const BELL_OFF: char = '\u{E7ED}';
     pub const CALENDAR: char = '\u{E787}';
     pub const ADD: char = '\u{E710}';
     pub const DOWNLOAD: char = '\u{E896}';
@@ -51,7 +52,6 @@ pub mod g {
     pub const NIGHT: char = '\u{F08C}';
     pub const TIMER: char = '\u{E916}';
     pub const CLOCK: char = '\u{E823}';
-    pub const CPU: char = '\u{E950}';
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
@@ -153,6 +153,27 @@ impl PartialEq for Drawn {
     }
 }
 
+/// A part of a page that can move and grow when another is shown whole. One that keeps its `look` is only uncovered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub id: u8,
+    pub r: Rect,
+    pub look: u8,
+}
+
+/// Something that opens over the list above it, and closes again: the days of the month. All of it are heights on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fold {
+    pub open: bool,
+    /// Where it begins, heading and all.
+    pub top: f32,
+    /// Its rows, from here to there.
+    pub rows: f32,
+    pub end: f32,
+    /// The one that is also there when it is closed.
+    pub row: f32,
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -167,6 +188,9 @@ pub struct Out {
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
+    pub fold: Option<Fold>,
+    /// Parts that change places and sizes.
+    pub blocks: Vec<Block>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
 }

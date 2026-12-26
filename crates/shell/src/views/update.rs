@@ -111,7 +111,19 @@ pub fn draw(ui: &mut Ui) {
         foot.cut_right(6.0);
     };
     if newer {
-        last(if matches!(u.stage, Stage::Failed(_)) { tr("Try again") } else { tr("Update now") }, Kind::Primary, Act::Update);
+        last(
+            if matches!(u.stage, Stage::Failed(_)) {
+                tr("Try again")
+            } else {
+                if smooth_core::release::FORK {
+                    tr("Open its page")
+                } else {
+                    tr("Update now")
+                }
+            },
+            Kind::Primary,
+            Act::Update,
+        );
         last(tr("Later"), Kind::Quiet, Act::Close);
     } else {
         last(tr("Close"), Kind::Normal, Act::Close);

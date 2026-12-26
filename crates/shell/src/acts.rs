@@ -10,7 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
-use smooth_core::{quickadd, Rect};
+use smooth_core::{quickadd, start, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 
@@ -73,12 +73,19 @@ impl App {
                 self.set(|c| c.bar.pins = Some(v));
             }
             Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
-                }
-                self.set(|c| c.bar.start_pins = Some(v));
+                let now = crate::views::start::pinned(&self.st);
+                self.set(|c| {
+                    c.bar.arrange(&now, |pins, folders| {
+                        start::remove(pins, folders, &id);
+                        if on {
+                            pins.push(id);
+                        }
+                    })
+                });
+            }
+            Act::StartFolder(id) => self.start_folder(id),
+            Act::StartCopy => {
+                jobs::start_pins(&self.link, self.st.apps.clone(), !self.run.hands_off);
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -129,8 +136,9 @@ impl App {
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
+                    if let Some(mut t) = self.st.track.clone() {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        self.st.plays(Some(t));
                         self.dirty |= topic::MEDIA;
                     }
                 }
@@ -208,6 +216,46 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::Quiet(on) => {
+                let windows = self.st.hushed.is_some();
+                if windows {
+                    self.st.hushed = Some(on);
+                    let _ = self.to.notes.send(notify::Cmd::Quiet(on));
+                }
+                // One switch for both, so ours must not stay behind.
+                self.set(|c| c.alerts.do_not_disturb = on && !windows);
+                self.dirty = topic::ALL;
+            }
+            Act::Quick(lead) => {
+                let main = What::Quick(Quick::Main);
+                let open = !self.soft && self.panel() == Some(&main) && self.is_open(&main, at.monitor);
+                if open && self.st.leads() == lead {
+                    return self.close(true);
+                }
+                if !open {
+                    self.open(main, Some(at.monitor), self.st.cfg.bar.floating_panels.then_some(at.from));
+                }
+                self.st.lead = lead;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Show(lead) => {
+                self.st.lead = lead;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Home(front) => {
+                let open = self.is_open(&What::Home, at.monitor) && !self.soft;
+                if open && self.st.front == front {
+                    return self.close(true);
+                }
+                let room = self.screen(at.monitor).is_some_and(|s| crate::views::month_fits(&self.st, s.ctx));
+                let st = &mut self.st;
+                (st.front, st.tab) = (front, Tab::Notes);
+                st.month = front == Front::Day && room;
+                self.dirty |= topic::VIEW;
+                if !open {
+                    self.act(Act::Toggle(What::Home), at)
+                }
+            }
             Act::NotesClear => {
                 let _ = self.to.notes.send(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -287,6 +335,10 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {
+                if self.st.leads() == Lead::Weather {
+                    // The forecast lies over it.
+                    (self.st.lead, self.st.mixer) = (Lead::Rest, false);
+                }
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
                 self.dirty |= topic::SOUND;
@@ -378,7 +430,12 @@ impl App {
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+                if smooth_core::release::FORK {
+                    // The program published there is not this one, and would take its place.
+                    if let Some(page) = self.st.update.newer().map(|r| r.page.clone()) {
+                        self.act(Act::Url(page), at);
+                    }
+                } else if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);
@@ -501,6 +558,16 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    /// Open a folder of Start, or go back to all pins.
+    pub fn start_folder(&mut self, id: Option<String>) {
+        // Its name is saved while it is still known whose it is.
+        self.set_field(Some(Field::Search));
+        let name = id.as_ref().and_then(|id| start::folder(&self.st.cfg.bar.start_folders, id)).map(|f| f.name.clone());
+        self.st.folder = id.filter(|_| name.is_some());
+        self.st.drafts.insert(Field::Folder, TextBox::new(&name.unwrap_or_default()));
+        self.dirty |= topic::VIEW | topic::APPS;
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -510,6 +577,7 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Folder => self.set_field(Some(Field::Search)),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 let Some(e) = quickadd::parse(&text, today) else { return };
@@ -591,6 +659,13 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::Folder => {
+                // A folder without a name keeps the one it had.
+                let Some(id) = self.st.folder.clone().filter(|_| !t.is_empty()) else { return };
+                if start::folder(&self.st.cfg.bar.start_folders, &id).is_some_and(|f| f.name != t) {
+                    self.set(|c| c.bar.start_folders.iter_mut().filter(|f| f.id == id).for_each(|f| f.name = t.clone()));
+                }
+            }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::Github => {

@@ -104,12 +104,35 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// The graphics card and its memory.
+    Gpu,
+    /// Only in older settings, where it was an island of its own.
     Tray,
+}
+
+/// The bar has three parts, and every island is in one of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Zone {
+    Left,
+    #[default]
+    Middle,
+    Right,
+}
+impl Zone {
+    /// 0 is the left end of the bar, 1 the right one.
+    fn near(at: f32) -> Zone {
+        match at {
+            a if a < 1.0 / 3.0 => Zone::Left,
+            a if a > 2.0 / 3.0 => Zone::Right,
+            _ => Zone::Middle,
+        }
+    }
 }
 
 impl Island {
     pub const ALL: &'static [Island] =
-        &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper, Island::Tray];
+        &[Island::Status, Island::Pill, Island::Apps, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -171,6 +194,11 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Islands at the ends of the bar. The others are in the middle.
+    pub zones: BTreeMap<Island, Zone>,
+    /// An earlier way to say that: 0 for the left end, 1 for the right one. Only read.
+    #[serde(skip_serializing)]
+    pub spots: BTreeMap<Island, f32>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -189,9 +217,15 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    /// `None` until they have been copied from Windows. Folders are among them by their id.
     pub start_pins: Option<Vec<String>>,
+    pub start_folders: Vec<crate::start::Folder>,
+    /// The folders of Windows have been copied, or it has been tried. Start is not opened for it again without being asked.
+    pub start_read: bool,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Show every notification icon on the bar as long as none is pinned.
+    pub tray_all: bool,
 }
 
 impl Bar {
@@ -200,11 +234,13 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
         }
+    }
+    /// Change what is pinned in Start. `now`: what is there as long as nothing has been chosen.
+    pub fn arrange(&mut self, now: &[String], f: impl FnOnce(&mut Vec<String>, &mut Vec<crate::start::Folder>)) {
+        let mut pins = self.start_pins.take().unwrap_or_else(|| now.to_vec());
+        f(&mut pins, &mut self.start_folders);
+        self.start_pins = Some(pins);
     }
 }
 
@@ -324,7 +360,9 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Cpu, Gpu, Status, Pill, Apps, Ai],
+            zones: BTreeMap::new(),
+            spots: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -339,7 +377,10 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_folders: vec![],
+            start_read: false,
             tray_pins: vec![],
+            tray_all: true,
         }
     }
 }
@@ -431,6 +472,38 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        let mut spots: Vec<(Island, f32)> = std::mem::take(&mut self.bar.spots).into_iter().filter(|s| s.1.is_finite()).collect();
+        spots.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (i, s) in spots {
+            // They keep the order they were seen in.
+            if let Some(at) = self.bar.order.iter().position(|o| *o == i) {
+                let i = self.bar.order.remove(at);
+                self.bar.order.push(i);
+            }
+            self.bar.zones.insert(i, Zone::near(s));
+        }
+        self.bar.zones.retain(|_, z| *z != Zone::Middle);
+        // The memory is part of the processor's island now. Whoever still has it there gets the graphics card next to them.
+        if let Some(at) = self.bar.order.iter().position(|i| *i == Island::Memory) {
+            self.bar.order.remove(at);
+            let zone = self.bar.zones.remove(&Island::Memory);
+            if !self.bar.order.contains(&Island::Cpu) {
+                self.bar.order.insert(at, Island::Cpu);
+                self.bar.zones.extend(zone.map(|z| (Island::Cpu, z)));
+            }
+            if !self.bar.order.contains(&Island::Gpu) {
+                let next = self.bar.order.iter().position(|i| *i == Island::Cpu).map_or(at, |i| i + 1);
+                self.bar.order.insert(next, Island::Gpu);
+                let zone = self.bar.zones.get(&Island::Cpu).copied();
+                self.bar.zones.extend(zone.map(|z| (Island::Gpu, z)));
+            }
+        }
+        // The icons are part of the status now.
+        self.bar.order.retain(|i| *i != Island::Tray);
+        self.bar.zones.remove(&Island::Tray);
+        if let Some(pins) = &mut self.bar.start_pins {
+            crate::start::tidy(pins, &mut self.bar.start_folders);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -478,21 +551,58 @@ mod tests {
     }
 
     #[test]
-    fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
-        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
-        assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
+    fn tray_pins_keep_their_order() {
+        let mut c = Config::default();
         c.bar.toggle_tray_pin("app:chat:1");
         c.bar.toggle_tray_pin("guid:2222");
         assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
-        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.tray_pins, ["guid:2222"]);
-        c.bar.order.rotate_left(1);
-        c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
-        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
-        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+        assert_eq!(c.bar.tray_pins, ["guid:2222", "app:chat:1"]);
+    }
+    #[test]
+    fn memory_joins_the_processor_and_the_graphics_card_comes_along() {
+        let order = |s: &str| Config::parse(&format!("[bar]\norder = [{s}]\n[bar.zones]\ncpu = \"left\"\nmemory = \"right\""));
+        let c = order("\"pill\", \"apps\", \"memory\", \"cpu\", \"disk\", \"status\"");
+        assert_eq!(c.bar.order, [Island::Pill, Island::Apps, Island::Cpu, Island::Gpu, Island::Disk, Island::Status]);
+        assert_eq!(c.bar.zones, [(Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left)].into());
+        // Only the memory was on the bar.
+        let c = order("\"memory\", \"pill\", \"apps\", \"status\"");
+        assert_eq!(c.bar.order, [Island::Cpu, Island::Gpu, Island::Pill, Island::Apps, Island::Status]);
+        assert_eq!(c.bar.zones.get(&Island::Gpu), Some(&Zone::Right));
+        // Taken off the bar later, it stays off.
+        let c = order("\"cpu\", \"pill\", \"apps\", \"status\"");
+        assert!(!c.bar.order.contains(&Island::Gpu));
+    }
+    #[test]
+    fn the_tray_of_older_settings_joins_the_status() {
+        let c = Config::parse("[bar]\norder = [\"cpu\", \"pill\", \"apps\", \"tray\", \"status\"]\n[bar.zones]\ntray = \"left\"\nstatus = \"right\"");
+        assert_eq!(c.bar.order, [Island::Cpu, Island::Pill, Island::Apps, Island::Status]);
+        assert_eq!(c.bar.zones, [(Island::Status, Zone::Right)].into());
+    }
+    #[test]
+    fn zones_are_saved() {
+        let mut c = Config::default();
+        c.bar.zones = [(Island::Status, Zone::Right), (Island::ScreenTime, Zone::Left)].into();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn spots_become_zones_in_the_same_order() {
+        let c =
+            Config::parse("[bar]\norder = [\"cpu\", \"status\", \"pill\", \"apps\", \"tray\", \"disk\"]\n[bar.spots]\nstatus = 1.0\ntray = 0.91\ncpu = 0.04\ndisk = 0.0\npill = nan\nnetwork = -3.0");
+        let zone = |z| c.bar.order.iter().filter(|i| c.bar.zones.get(i).copied().unwrap_or_default() == z).copied().collect::<Vec<_>>();
+        assert_eq!(zone(Zone::Left), [Island::Disk, Island::Cpu]);
+        assert_eq!(zone(Zone::Middle), [Island::Pill, Island::Apps]);
+        assert_eq!(zone(Zone::Right), [Island::Status]);
+        assert!(c.bar.spots.is_empty());
+    }
+    #[test]
+    fn folders_of_start_are_saved() {
+        let mut c = Config::default();
+        c.bar.arrange(&["a".into(), "b".into()], |p, f| drop(crate::start::gather(p, f, "Łódź", &["b".into()])));
+        assert_eq!(c.bar.start_pins.as_deref().unwrap(), ["a", "folder:1"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn one_bad_value_costs_one_value() {

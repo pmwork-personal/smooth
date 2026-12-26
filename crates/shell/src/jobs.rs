@@ -47,6 +47,10 @@ pub enum Msg {
     AppsChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
+    /// Start is about to open for a moment, to be read.
+    StartOpens,
+    /// What is pinned in the Start of Windows, if it tells.
+    StartPins(Option<StartPins>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
@@ -194,17 +198,23 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<Option<bool>> {
-    let (tx, rx) = channel::<Option<bool>>();
+/// What to look at besides the usual.
+pub struct Look {
+    /// The hungriest programs; `true`: by memory.
+    pub top: Option<bool>,
+    pub gpu: bool,
+}
+pub fn stats(link: &Link) -> Sender<Look> {
+    let (tx, rx) = channel::<Look>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
-        while let Ok(mut top) = rx.recv() {
-            while let Ok(t) = rx.try_recv() {
-                top = t;
+        while let Ok(mut look) = rx.recv() {
+            while let Ok(l) = rx.try_recv() {
+                look = l;
             }
-            let now = s.sample();
-            link.send(Msg::Stats(now, top.map(|m| s.top(6, m))));
+            let now = s.sample(look.gpu);
+            link.send(Msg::Stats(now, look.top.map(|m| s.top(6, m))));
         }
     });
     tx
@@ -229,6 +239,59 @@ pub fn apps(link: &Link) {
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
         }
+    });
+}
+pub enum Folders {
+    /// The pins are here already, the folders follow.
+    Later,
+    /// They could not be read.
+    Unknown,
+    Read(Vec<smooth_core::start::Named>),
+}
+pub struct StartPins {
+    pub pins: Vec<String>,
+    pub folders: Folders,
+}
+/// Copy the pins and folders from the Start of Windows. `apps`: what is installed. `look`: Start may be opened.
+/// What happened is written to `start.txt`.
+pub fn start_pins(link: &Link, apps: Vec<os::apps::App>, look: bool) {
+    let link = link.clone();
+    thread("start", move || {
+        let apps: Vec<(&str, &str, &str)> = apps.iter().map(|a| (a.id.as_str(), a.target.as_str(), a.name.as_str())).collect();
+        let name = |id: &str| apps.iter().find(|a| a.0 == id).map_or(String::new(), |a| a.2.to_string());
+        let log = |t: String| drop(std::fs::write(data_dir().join("start.txt"), format!("{t}\n")));
+        let Some(pins) = os::apps::start_pins().map(|v| smooth_core::start::known(&v, &apps)).filter(|v| !v.is_empty()) else {
+            log("Export-StartLayout gave no pins".into());
+            return link.send(Msg::StartPins(None));
+        };
+        // They do not have to wait for the folders.
+        link.send(Msg::StartPins(Some(StartPins { pins: pins.clone(), folders: Folders::Later })));
+        // Automatic checks bring tiles that were read before, and leave Start alone.
+        let brought = std::env::var_os("SMOOTH_TILES").and_then(|f| std::fs::read_to_string(f).ok());
+        let mut folders = Folders::Unknown;
+        if look || brought.is_some() {
+            link.send(Msg::StartOpens);
+            let named: Vec<_> = pins.iter().map(|id| (id.clone(), name(id))).collect();
+            let tiles = match brought {
+                Some(t) => Ok(t.lines().filter_map(|l| l.split_once('\t')).map(|(name, id)| (name.to_string(), id.to_string())).collect()),
+                None => {
+                    // Long enough to read why.
+                    std::thread::sleep(Duration::from_millis(1500));
+                    os::start::tiles()
+                }
+            };
+            match tiles {
+                Err(why) => log(format!("{} pins. Tiles: {why}", pins.len())),
+                Ok(t) => match smooth_core::start::sort(&named, &t) {
+                    Some(f) => {
+                        log(format!("{} pins, {} tiles, {} folders", pins.len(), t.len(), f.len()));
+                        folders = Folders::Read(f);
+                    }
+                    None => log(format!("{} pins and {} tiles do not fit together", pins.len(), t.len())),
+                },
+            }
+        }
+        link.send(Msg::StartPins(Some(StartPins { pins, folders })));
     });
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the

@@ -8,10 +8,11 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Bar, Island, Zone};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::start::{self, Drop};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -38,7 +39,10 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    Island(Island),
+    /// An island, and how far from its middle it is held.
+    Island(Island, f32),
+    /// Something pinned in Start on its way to another place there.
+    Pin(String, Slot),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -46,6 +50,8 @@ pub enum Grab {
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
+/// How far past the end of the apps one of them has to be pulled to take them all along.
+const PULL_OUT: f32 = 48.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -126,6 +132,14 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (_, Some(id)) if far > ISLAND_DRAG && self.panel() == Some(&What::Start) && !matches!(slot, Slot::Bar(Island::Apps)) => {
+                        let (slot, place) = (*slot, *place);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.grab = Grab::Pin(id, slot);
+                        self.drag_pin(n, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -133,14 +147,15 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
-                        let place = *place;
+                        let (place, px) = (*place, *px);
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        let grip = self.screens[n].island(i).map_or(0.0, |r| px - r.cx());
+                        self.grab = Grab::Island(i, grip);
+                        self.drag_island(n, i, x - grip);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -166,11 +181,24 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
-            Grab::Island(i) => {
-                let i = *i;
-                self.drag_island(n, i, x);
+            Grab::App(id, _) => {
+                let id = id.clone();
+                // Pulled out of the row, an app takes the whole island with it.
+                match self.screens[n].island(Island::Apps).filter(|r| x < r.x - PULL_OUT || x > r.right() + PULL_OUT) {
+                    Some(r) => {
+                        self.drop_app(n, &id);
+                        let grip = (x - r.cx()).clamp(-r.w / 2.0, r.w / 2.0);
+                        self.grab = Grab::Island(Island::Apps, grip);
+                        self.drag_island(n, Island::Apps, x - grip);
+                    }
+                    None => self.drag_app(n, x),
+                }
             }
+            Grab::Island(i, grip) => {
+                let (i, grip) = (*i, *grip);
+                self.drag_island(n, i, x - grip);
+            }
+            Grab::Pin(..) => self.drag_pin(n, x, y),
             Grab::Window => {}
         }
     }
@@ -466,10 +494,8 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Island(..) => {
-                self.shown.held = None;
-                self.dirty |= topic::VIEW;
-            }
+            Grab::Island(..) => self.drop_island(),
+            Grab::Pin(id, slot) => self.drop_pin(n, &id, slot, x, y),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -496,10 +522,15 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.st.moving = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
                 self.shown.cargo = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Pin(..) => {
+                self.shown.picker = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Text(..) => {}
@@ -580,17 +611,88 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
+    /// The tile under the pointer, and which part of it.
+    fn pin_under(&self, n: usize, slot: Slot, x: f32, y: f32) -> Option<(String, Drop)> {
+        let (_, place) = self.screens[n].hit(&self.st, x, y).filter(|h| h.0 == slot)?;
+        let (spot, r) = self.screens[n].spot(slot, place?)?;
+        let part = (x - r.x) / r.w;
+        Some((
+            spot.drag.clone()?,
+            if part < 0.25 {
+                Drop::Before
+            } else if part > 0.75 {
+                Drop::After
+            } else {
+                Drop::Onto
+            },
+        ))
+    }
+    /// Says next to the pointer what letting go would do.
+    fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Pin(id, slot) = &self.grab else { return };
+        let (id, slot) = (id.clone(), *slot);
+        let folders = &self.st.cfg.bar.start_folders;
+        let name = |id: &str| start::folder(folders, id).map_or_else(|| self.st.app_name(id), |f| f.name.clone());
+        let onto = self.pin_under(n, slot, x, y).filter(|(on, how)| *how == Drop::Onto && *on != id && self.st.folder.is_none() && !start::is_folder(&id));
+        let text = match onto {
+            Some((on, _)) if start::is_folder(&on) => tr("Move to {}").replace("{}", &name(&on)),
+            Some((on, _)) => format!("{}: {} + {}", tr("New folder"), name(&on), name(&id)),
+            None => name(&id),
+        };
+        self.point(n, Some((x, y)));
+        self.hide_tip();
+        self.cursor_tip(text, self.last.0, self.last.1);
+    }
+    fn drop_pin(&mut self, n: usize, id: &str, slot: Slot, x: f32, y: f32) {
+        self.shown.picker = None;
+        self.dirty |= topic::VIEW;
+        let Some((on, how)) = self.pin_under(n, slot, x, y) else { return };
+        let now = crate::views::start::pinned(&self.st);
+        self.set(|c| {
+            c.bar.arrange(&now, |pins, folders| {
+                start::dropped(pins, folders, id, &on, how, tr("New folder"));
+            })
+        });
+    }
+    /// `x`: where the middle of the island is held.
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+        if self.shown.menu.is_some() {
+            return;
+        }
+        let Some(w) = self.screens[n].island(i).map(|r| r.w) else { return };
+        let width = self.screens[n].ctx.w;
+        // It stays on the screen, whole.
+        let end = crate::layout::MARGIN + w / 2.0;
+        let x = x.clamp(end, (width - end).max(end));
+        let mut order = self.st.cfg.bar.order.clone();
+        let mut others: Vec<(Island, f32)> = self.screens[n].bar.iter().filter(|b| b.0 != i).map(|b| (b.0, b.1.rect.w)).collect();
+        let place = |k: Island| self.st.cfg.bar.order.iter().position(|o| *o == k);
+        others.sort_by_key(|o| place(o.0));
+        let there = |z: Zone| -> Vec<Island> { others.iter().map(|o| o.0).filter(|o| crate::layout::zone_of(&self.st, *o) == z).collect() };
+        let now = |z: Zone| (crate::layout::zone_of(&self.st, i) == z).then(|| there(z).iter().filter(|o| place(**o) < place(i)).count());
+        let (zone, at) = crate::layout::aim(&self.st, width, &others, x, w, now);
+        // In the list it goes next to those it will stand next to.
+        let mates = there(zone);
+        order.retain(|o| *o != i);
+        let next = mates.get(at).and_then(|k| order.iter().position(|o| o == k));
+        let last = mates.last().and_then(|k| order.iter().position(|o| o == k)).map(|k| k + 1);
+        order.insert(next.or(last).unwrap_or(order.len()), i);
+        self.st.moving = Some((i, zone));
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
+        }
+    }
+    fn drop_island(&mut self) {
+        self.shown.held = None;
+        self.dirty |= topic::VIEW;
+        let Some((i, zone)) = self.st.moving.take() else { return };
+        if self.st.cfg.bar.zones.get(&i).copied().unwrap_or_default() != zone {
+            self.set(|c| {
+                c.bar.zones.insert(i, zone);
+                c.bar.zones.retain(|_, z| *z != Zone::Middle);
+            });
         }
     }
 
@@ -736,6 +838,7 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.folder.is_some() => return self.start_folder(None),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -920,7 +1023,7 @@ impl App {
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
         }
-        if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_tray) && self.tray_in_panel() && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -978,8 +1081,8 @@ impl App {
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {
-                self.open(What::Quick(Quick::Main), Some(self.here()), None);
-                // The icons only have places once Quick settings has been painted.
+                self.open(What::Quick(Quick::Icons), Some(self.here()), None);
+                // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
             Key::App(n, new) => {
@@ -1125,6 +1228,7 @@ impl App {
                 let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                    (self.st.front, self.st.month) = (Front::Notes, false);
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }

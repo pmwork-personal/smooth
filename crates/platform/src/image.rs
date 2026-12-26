@@ -20,6 +20,13 @@ impl std::fmt::Debug for Pixels {
 }
 
 impl Pixels {
+    /// A number to tell pictures apart by.
+    pub fn mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (self.w, self.h, &self.bgra).hash(&mut h);
+        h.finish()
+    }
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }

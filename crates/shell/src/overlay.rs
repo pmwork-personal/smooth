@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Edge, Island, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -156,6 +156,8 @@ pub struct Overlay {
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
+    /// The same for the island that is being dragged.
+    landing: Option<[Frame; 2]>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
     fading_drags: Vec<(ContainerVisual, Instant)>,
@@ -220,6 +222,7 @@ impl Overlay {
             tip: None,
             cargo: None,
             target: None,
+            landing: None,
             leaving: vec![],
             fading_drags: vec![],
             shot_flight: None,
@@ -291,6 +294,28 @@ impl Overlay {
         self.strip = None;
     }
 
+    /// Marks where the island on the pointer will go when it is let go.
+    fn show_landing(&mut self, st: &State, motion: Motion, to: Option<Rect>) -> Result<()> {
+        let k = self.scale;
+        if let Some(r) = to {
+            if self.landing.is_none() {
+                let (size, accent) = ((self.m.w as f32, self.m.h as f32), st.pal.accent);
+                let f = [Frame::new(&self.gfx, size, (2.0 * k).round(), accent)?, Frame::new(&self.gfx, size, 0.0, accent.alpha(0.16))?];
+                for f in &f {
+                    self.bars.Children()?.InsertAtBottom(&f.visual)?;
+                }
+                self.landing = Some(f);
+            }
+            for f in self.landing.iter().flatten() {
+                f.go(px(r, k), r.h / 2.0 * k, motion.follow(), motion.popover())?;
+            }
+        } else if let Some(f) = self.landing.take() {
+            for f in f {
+                self.bars.Children()?.Remove(&f.visual)?;
+            }
+        }
+        Ok(())
+    }
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
@@ -311,14 +336,21 @@ impl Overlay {
         }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
+                p.1.x = match layout::zone_of(st, Island::Pill) {
+                    Zone::Left => layout::MARGIN,
+                    Zone::Middle => ((self.ctx.w - p.1.w) / 2.0).round(),
+                    Zone::Right => self.ctx.w - layout::MARGIN - p.1.w,
+                };
             }
         }
+        let mut landing = None;
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
+                landing = Some(p.1);
                 p.1.x = x - p.1.w / 2.0;
             }
         }
+        self.show_landing(st, motion, landing)?;
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -349,7 +381,7 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
-                    if *i == Island::Apps {
+                    if *i == Island::Pill {
                         s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
                     self.bar.push((*i, s));
@@ -724,7 +756,7 @@ impl Overlay {
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {
-        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| i != Island::Apps && (!up || matches!(s.what, What::Island(_)))) else { return };
+        let Some(s) = self.surface(Slot::Bar(i)).filter(|s| !up || matches!(s.what, What::Island(_))) else { return };
         let dy = if st.cfg.bar.edge == Edge::Bottom { -3.0 } else { 3.0 } * self.scale;
         let _ = s.glass.lift(if up && !motion.reduced { dy.round() } else { 0.0 }, motion.follow());
     }
@@ -777,7 +809,7 @@ impl Overlay {
         let time = motion.flight();
         let k = self.scale;
         let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.side.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
-        let to = px(views::bar::shot_place(st)?.offset(pill.x, pill.y), k);
+        let to = px(views::bar::shot_place(st)?.offset(pill.x + views::bar::lead_width(st, &self.gfx.shared), pill.y), k);
         // As large as the pointer can hold, and all of it on the screen.
         let w = (f.width * k).min(self.m.w as f32 / 3.0);
         let h = w * to.h / to.w;

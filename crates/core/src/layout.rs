@@ -27,6 +27,21 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// Where a dragged thing of width `w`, with its left edge at `x`, belongs in a row that begins at `start` with it in there.
+/// `others`: the widths of the rest; `from`: the place it has now. It passes a neighbour once its own edge reaches the middle
+/// of that one, so a wide thing can get past a narrow one at the very end.
+pub fn slot(others: &[f32], from: usize, x: f32, w: f32, start: f32, gap: f32) -> usize {
+    let mut at = from.min(others.len());
+    let middle = |k: usize, at: usize| start + others[..k].iter().map(|o| o + gap).sum::<f32>() + if k >= at { w + gap } else { 0.0 } + others[k] / 2.0;
+    while at < others.len() && x + w > middle(at, at) {
+        at += 1;
+    }
+    while at > 0 && x < middle(at - 1, at) {
+        at -= 1;
+    }
+    at
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -34,21 +49,25 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     let (old, last) = (row[at], (width - margin - w).max(margin));
     let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
     let mut out = vec![new];
-    let mut x = new.x;
-    for p in row[..at].iter().rev() {
-        x -= gap + p.w;
+    // Neighbours stay neighbours; what stands further away moves only if it has to.
+    let touch = |a: &Placed<K>, b: &Placed<K>| b.x - a.x - a.w <= gap + 1.0;
+    for k in (0..at).rev() {
+        let (p, next) = (&row[k], out[0].x);
+        let x = next - gap - p.w;
+        let x = if touch(p, &row[k + 1]) { x } else { x.min(p.x) };
         if x < margin {
             break;
         }
         out.insert(0, Placed { x, ..*p });
     }
-    let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
+    for k in at + 1..row.len() {
+        let (p, last) = (&row[k], out[out.len() - 1]);
+        let x = last.x + last.w + gap;
+        let x = if touch(&row[k - 1], p) { x } else { x.max(p.x) };
         if x + p.w > width - margin {
             break;
         }
         out.push(Placed { x, ..*p });
-        x += p.w + gap;
     }
     out
 }
@@ -126,6 +145,30 @@ mod tests {
         // The one at the end grows outwards and nobody has to move.
         let p = grow(&r, 's', 300.0, 1.0, 1200.0, 8.0, 8.0);
         assert_eq!((p[0].x + p[0].w, p[1], p[2]), (r[0].x + r[0].w, r[1], r[2]));
+    }
+    #[test]
+    fn what_stands_apart_is_left_alone_by_a_panel() {
+        let r = [('l', 8.0, 100.0), ('p', 500.0, 200.0), ('a', 708.0, 100.0), ('r', 1092.0, 100.0)].map(|(kind, x, w)| Placed { kind, x, w });
+        let p = grow(&r, 'p', 400.0, 0.5, 1200.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|p| p.x).collect::<Vec<_>>(), [8.0, 400.0, 808.0, 1092.0]);
+        // In a corner a panel opens towards the middle.
+        assert_eq!(grow(&r, 'l', 400.0, 0.0, 1200.0, 8.0, 8.0)[0], Placed { kind: 'l', x: 8.0, w: 400.0 });
+    }
+    #[test]
+    fn a_dragged_island_finds_its_slot() {
+        // 100 and 40 wide, from 8 on, and one of 200 on its way.
+        let go = |from, x| slot(&[100.0, 40.0], from, x, 200.0, 8.0, 8.0);
+        assert_eq!([go(0, 8.0), go(2, 8.0), go(1, 8.0)], [0, 0, 0], "the end can be reached");
+        assert_eq!([go(0, 164.0), go(1, 164.0), go(2, 164.0)], [2, 2, 2]);
+        assert_eq!(go(9, 5000.0), 2);
+        assert_eq!(slot(&[], 3, 50.0, 10.0, 8.0, 8.0), 0);
+        // Where it is let go it stays: asking again gives the same answer.
+        for from in 0..3 {
+            for x in -20..400 {
+                let at = go(from, x as f32);
+                assert_eq!(go(at, x as f32), at, "{from} {x}");
+            }
+        }
     }
     #[test]
     fn what_grows_stays_on_the_screen() {

@@ -70,11 +70,20 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            v.extend(super::start::folder_items(st, id).into_iter().map(|(glyph, label, act)| i(glyph, &label, act)));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
+        }
+        Menu::StartFolder(id) => {
+            let k = id.clone();
+            vec![
+                i(g::FOLDER, tr("Open and rename"), Act::StartFolder(Some(id.clone()))),
+                i(g::UNPIN, tr("Ungroup"), super::start::arrange(st, move |pins, folders| smooth_core::start::spill(pins, folders, &k))),
+            ]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.

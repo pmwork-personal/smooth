@@ -28,6 +28,10 @@ pub struct Note {
 pub enum Event {
     /// Windows does not let us read them.
     Denied,
+    /// Windows holds banners back, or no longer does.
+    Quiet(bool),
+    /// That could not be changed.
+    Loud,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
 }
@@ -36,6 +40,8 @@ pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
+    /// Turn "Do not disturb" of Windows on or off.
+    Quiet(bool),
 }
 
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
@@ -102,7 +108,14 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // What there was at the last look, words or not.
         let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
         let mut seen: Option<HashSet<u32>> = None;
+        let quiet = crate::quiet::Quiet::new();
+        let mut hushed = None;
         loop {
+            let now = quiet.as_ref().and_then(|q| q.on());
+            if now != hushed {
+                hushed = now;
+                now.into_iter().for_each(|on| post(Event::Quiet(on)));
+            }
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
             match rx.recv_timeout(Duration::from_millis(1500)) {
@@ -111,6 +124,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 }
                 Ok(Cmd::Clear) => {
                     let _ = l.ClearNotifications();
+                }
+                Ok(Cmd::Quiet(on)) => {
+                    if crate::quiet::set(on).is_err() {
+                        post(Event::Loud);
+                    }
+                    // Windows takes a moment to say so itself.
+                    std::thread::sleep(Duration::from_millis(150));
+                    // What was shown at the click may not be what has come of it.
+                    hushed = None;
                 }
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,

@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Zone};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -80,20 +80,65 @@ pub fn run(args: &[String]) -> Result<()> {
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
-    let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
+    let island = |s: &str| Island::ALL.iter().copied().chain([Island::Memory]).find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-apart" => {
+            st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
+            st.cfg.bar.zones = [(Island::Status, Zone::Right), (Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left)].into();
+            return Some(vec![]);
+        }
+        "bar-long" => {
+            st.cfg.bar.zones = [(Island::Status, Zone::Right), (Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left)].into();
+            st.code = None;
+            if let Some(t) = &mut st.track {
+                (t.title, t.artist, t.duration) = ("A very long title that does not fit on the bar at all".into(), String::new(), 14400.0);
+            }
+            return Some(vec![]);
+        }
+        "bar-quiet" => {
+            (st.track, st.code) = (None, None);
+            st.events.clear();
+            return Some(vec![]);
+        }
         "home" => What::Home,
+        "home-day" => {
+            st.notes = st.notes.iter().cycle().take(14).cloned().collect();
+            (st.front, st.month) = (Front::Day, true);
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
             What::Home
         }
-        "notes" => {
+        "notes" | "notes-many" => {
             st.tab = Tab::Notes;
+            if name == "notes-many" {
+                st.hushed = Some(true);
+                st.notes = st.notes.iter().cycle().take(14).cloned().collect();
+            }
             What::Home
         }
         "start" => What::Start,
+        "start-folders" | "start-folder" | "menu-folders" => {
+            let mut all = st.taskbar_pins.clone();
+            all.extend(st.apps.iter().map(|a| a.id.clone()).filter(|a| !st.taskbar_pins.contains(a)).take(12));
+            let mut folders = vec![];
+            for (name, apps) in [("Everyday", 1..5), ("Tools and settings", 5..8)] {
+                let some: Vec<String> = all.get(apps).unwrap_or_default().to_vec();
+                st.cfg.bar.arrange(&all, |p, f| drop(smooth_core::start::gather(p, f, name, &some)));
+                folders.push(some);
+            }
+            if name == "start-folder" {
+                st.folder = Some("folder:2".into());
+                st.drafts.insert(Field::Folder, TextBox::new("Tools and settings"));
+            }
+            match (name, folders[0].first()) {
+                ("menu-folders", Some(a)) => What::Menu(Menu::StartApp(a.clone())),
+                _ => What::Start,
+            }
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -152,7 +197,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "home-timer" => {
+            st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+            What::Home
+        }
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-apart" | "tray-icons" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -174,13 +223,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" => {
+                "tray-bar" | "tray-apart" => {
+                    if name != "tray-bar" {
+                        st.cfg.bar.zones = [(Island::Status, Zone::Right), (Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left), (Island::Disk, Zone::Left)].into();
+                    }
                     st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
                 }
                 "tray-quick" => What::Quick(Quick::Main),
+                "tray-icons" => What::Quick(Quick::Icons),
                 _ => What::Quick(Quick::Tray),
             }
         }
@@ -195,7 +248,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
-        "weather" => What::Weather,
+        "weather" | "media" => {
+            st.lead = if name == "media" { Lead::Media } else { Lead::Weather };
+            What::Quick(Quick::Main)
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -480,7 +536,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
-    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
+    cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Gpu, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
@@ -603,7 +659,16 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+        gpu: Some(os::gpu::Gpu { name: "GeForce RTX 5090".into(), load: 0.17, used: 4 * GB, total: 32 * GB }),
+    };
+    st.gpu = (0..60).map(|i| 0.1 + 0.12 * (i as f32 * 0.22).sin().abs()).collect();
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
