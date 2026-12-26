@@ -1,0 +1,51 @@
+All pins
+All tray icons on the bar
+Always here, whatever opens folders
+Arke is gone, but Windows still asked for it
+Arke is not on this computer, so Explorer does it
+As long as none are pinned. Then the others wait behind an arrow
+Back to the bar
+Back to the middle
+Clear all
+Copying your folders from Windows
+Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three.
+Everything is on the bar
+Everywhere in Windows
+Explorer steps in when Arke does not answer
+Find them with
+Folders
+Folders open in Explorer again
+Folders: {}
+Graphics card
+In all of Windows, not only here
+Islands at the sides
+Its Start opens for a moment
+Its Start opens for a moment. Folders made here stay
+More icons
+Move to {}
+Music and status
+Name of the folder
+New folder
+New ones arrive here without a banner
+Not installed, so Windows does it
+Not running, so Windows does it
+On all disks it knows
+Only here, until you switch it on in Arke too
+Open Windows Explorer
+Open and rename
+Open folders with
+Open its page
+Opens with the network and sound icons
+Pins and folders of Windows
+Pins copied from Windows
+Player in quick settings
+Processor and memory
+Switch off “Open folders in Arke” in Arke
+Switch on “Search this PC” in Arke
+Take out of the folder
+The folders could not be read. Try again under Start and search in the settings.
+The one of Windows. New ones wait quietly in the home panel
+Ungroup
+Windows Explorer
+Windows does not let its “Do not disturb” be changed
+Windows does not tell what is pinned

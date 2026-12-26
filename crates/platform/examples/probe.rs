@@ -103,7 +103,7 @@ fn main() {
             "audio" => {
                 let tx = audio::start(show("sound"));
                 let _ = tx.send(audio::Cmd::Watch(true));
-                audio::listen(show("levels"));
+                audio::listen(String::new(), show("levels"));
                 wait(700);
                 audio::stop_listening();
             }
@@ -114,6 +114,7 @@ fn main() {
             "net" => {
                 let tx = net::start(show("net"));
                 let _ = tx.send(net::Cmd::Scan);
+                let _ = tx.send(net::Cmd::Devices);
                 wait(4000);
             }
             "power" => {
@@ -125,22 +126,22 @@ fn main() {
             }
             "stats" => {
                 let mut s = stats::Sampler::default();
-                s.sample(true);
+                s.sample(true, true, true);
                 s.top(5, false);
                 wait(500);
                 let t = Instant::now();
-                let now = s.sample(true);
+                let now = s.sample(true, true, true);
                 println!("{now:?} in {:?}", t.elapsed());
                 let mut g = vec![];
                 for _ in 0..10 {
                     wait(300);
                     let t = Instant::now();
-                    let with = s.sample(true).gpu.map(|g| g.load);
+                    let with = s.sample(true, true, true).gpu.map(|g| g.load);
                     g.push((t.elapsed().as_micros(), with));
                 }
                 println!("again, in µs: {g:?}");
                 let t = Instant::now();
-                s.sample(false);
+                s.sample(true, true, false);
                 println!("without the card {:?}", t.elapsed());
                 let t = Instant::now();
                 println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
