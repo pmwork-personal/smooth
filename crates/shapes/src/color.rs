@@ -146,9 +146,10 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+    pub fn new(dark: bool, accent: Color) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        // How strongly the glass of the compositor is coloured. That is what ours falls back to.
+        let strength = 0.62;
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
             // Black, not dark grey: over something black, glass is black.
@@ -237,7 +238,7 @@ mod tests {
     fn text_is_readable_on_every_accent() {
         for h in (0..360).step_by(15) {
             for dark in [true, false] {
-                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                let p = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)));
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }

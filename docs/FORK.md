@@ -88,7 +88,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Menus, tips, the settings and folder cards in Start** are the same glass as panels, and show what of ours is below them. On menus, tips and folder cards all of the blur is there
   right behind the edge: their words begin near it, and the icons below would show between them.
 - **The light theme** bends in the same way, with a slight white frost (63 % white) instead of the black. Over something black that is grey, which cannot be helped.
-- Only the card of a window that is being dragged still has the glass from before.
+- **A window taken from its preview** is a card of the same glass, and the place it will go to is a rim lit from below that stays with the pointer.
+- There is no setting for the tint any more: it had nothing left to change.
 
 ### Windows
 

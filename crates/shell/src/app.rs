@@ -1347,7 +1347,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::new(dark, accent);
         // Two of its folders have a name of ours.
         self.st.sort_apps();
     }

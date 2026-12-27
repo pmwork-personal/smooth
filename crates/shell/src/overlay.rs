@@ -6,7 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
-use smooth_compose::parts::{Frame, Lens};
+use smooth_compose::parts::{Frame, Lens, Mark};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Aim, Backdrop, Behind, Bitmap, Gfx, GlassStyle, Layer, Liquid, LiquidPanel, Thumbs, OVER};
 use smooth_core::config::{Edge, Island, Zone};
@@ -206,7 +206,7 @@ pub struct Overlay {
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
-    target: Option<[Frame; 2]>,
+    target: Option<Mark>,
     /// The same for the island that is being dragged.
     landing: Option<[Frame; 2]>,
     leaving: Vec<(Surface, Option<Carrier>)>,
@@ -324,6 +324,10 @@ impl Overlay {
             0.55
         }
     }
+    /// Whether the picture of a window that is being dragged is on this screen.
+    pub fn carries(&self) -> bool {
+        self.cargo.is_some()
+    }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
@@ -431,7 +435,11 @@ impl Overlay {
         let panel = around(shown().filter(|s| !resting(s)).chain(self.pop.iter()).map(|s| s.rect).reduce(both));
         // All islands have their middle at one height, except for a pill that has grown for a message.
         let line = shown().filter(resting).map(|s| s.rect).find(|r| r.h <= views::bar::PILL_H).map(|r| r.cy() * self.scale);
-        let over: Vec<_> = [&self.sheet, &self.menu, &self.tip].into_iter().flatten().filter_map(|s| around(Some(s.rect))).collect();
+        let mut over: Vec<_> = [&self.sheet, &self.menu, &self.tip].into_iter().flatten().filter_map(|s| around(Some(s.rect))).collect();
+        if self.cargo.is_some() {
+            // That may go anywhere.
+            over.push((0, 0, m.w, m.h));
+        }
         let Some(behind) = &mut self.behind else { return vec![] };
         let mut list: Vec<smooth_platform::behind::Place> = vec![];
         if on {
@@ -751,7 +759,7 @@ impl Overlay {
     fn pane(&mut self) {
         let (Some(l), Some(b)) = (&mut self.liquid, &self.behind) else { return };
         fn panel(s: &Surface, grown: bool, open: bool) -> LiquidPanel<'_> {
-            LiquidPanel { glass: &s.glass, grown, open, below: vec![], glides: false, drops: true, frosted: None }
+            LiquidPanel { glass: &s.glass, grown, open, below: vec![], glides: false, drops: true, frosted: None, rides: false }
         }
         let bars = self.bar.iter().map(|b| panel(&b.1, true, true));
         let pop = self.pop.iter().map(|s| panel(s, false, true));
@@ -760,16 +768,24 @@ impl Overlay {
         let root = |s: &Option<Surface>| s.as_ref().map(|s| s.glass.root.clone());
         let low: Vec<_> = [Some(self.bars.clone()), root(&self.pop)].into_iter().flatten().collect();
         let high: Vec<_> = low.iter().cloned().chain(root(&self.sheet)).chain(root(&self.fold)).collect();
-        let over = [(&self.sheet, &low), (&self.fold, &low), (&self.menu, &high), (&self.tip, &high)];
+        let dragged: Vec<_> = [Some(self.bars.clone()), self.target.as_ref().map(|t| t.visual.clone())].into_iter().flatten().collect();
+        let over = [(&self.sheet, &low), (&self.fold, &low), (&self.menu, &high), (&self.tip, &high), (&self.cargo, &dragged)];
         let over = over.into_iter().filter_map(|(s, below)| {
             let s = s.as_ref()?;
             // Nothing at the edge, and all of it 15 pixels in, on a screen at 163 %.
             let frosted = match s.what {
                 What::Tip(_) => Some(8.0),
-                What::Menu(_) | What::StartFolder(_) => Some(9.2),
+                What::Menu(_) | What::StartFolder(_) | What::Carried(_) => Some(9.2),
                 _ => None,
             };
-            Some(LiquidPanel { frosted, below: below.clone(), glides: matches!(s.what, What::Tip(_)), drops: matches!(s.what, What::StartFolder(_)), ..panel(s, false, true) })
+            Some(LiquidPanel {
+                frosted,
+                below: below.clone(),
+                glides: matches!(s.what, What::Tip(_)),
+                rides: matches!(s.what, What::Carried(_)),
+                drops: matches!(s.what, What::StartFolder(_)),
+                ..panel(s, false, true)
+            })
         });
         let all: Vec<_> = bars.chain(pop).chain(gone).chain(over).collect();
         if l.panels(b, &all).is_err() {
@@ -879,6 +895,8 @@ impl Overlay {
                 self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                 s.glass.show()?;
                 self.cargo = Some(s);
+                // Its glass, from the first moment.
+                self.pane();
             }
             (Some(_), None) => {
                 let s = self.cargo.take().unwrap();
@@ -901,26 +919,16 @@ impl Overlay {
         match (to, &self.target) {
             (Some(to), t) => {
                 if t.is_none() {
-                    let accent = st.pal.accent;
-                    let f = [Frame::new(&self.gfx, size, (2.0 * k).round(), accent)?, Frame::new(&self.gfx, size, 0.0, accent.alpha(0.12))?];
-                    for f in &f {
-                        self.panels.Children()?.InsertAtBottom(&f.visual)?;
-                    }
-                    self.target = Some(f);
+                    let m = Mark::new(&self.gfx, (1.6 * k).round(), st.pal.accent, st.pal.dark)?;
+                    self.panels.Children()?.InsertAtBottom(&m.visual)?;
+                    self.target = Some(m);
                 }
-                for f in self.target.iter().flatten() {
+                if let Some(m) = &self.target {
                     // It opens out of the picture.
-                    if let (None, Some((_, r))) = (f.at(), &card) {
-                        f.go(px(*r, k), 15.0 * k, None, motion.popover())?;
-                    }
-                    f.go(to, 11.0 * k, motion.follow(), motion.popover())?;
+                    m.go(to, card.as_ref().map(|(_, r)| px(*r, k)), 11.0 * k, motion.follow(), motion.popover())?;
                 }
             }
-            (None, Some(t)) => {
-                for f in t {
-                    f.hide(motion.popover())?;
-                }
-            }
+            (None, Some(t)) => t.hide(motion.popover())?,
             (None, None) => {}
         }
         Ok(())

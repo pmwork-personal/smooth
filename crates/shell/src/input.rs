@@ -266,7 +266,9 @@ impl App {
             // Nothing else has changed, so there is no need to look at everything.
             self.aside();
             for s in &mut self.screens {
-                if s.haul(&self.st, self.motion, Some(&c), 0).is_err() {
+                let was = s.carries();
+                // On another screen, other windows are behind it.
+                if s.haul(&self.st, self.motion, Some(&c), 0).is_err() || s.carries() != was {
                     self.dirty |= topic::VIEW;
                 }
             }
@@ -674,7 +676,6 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

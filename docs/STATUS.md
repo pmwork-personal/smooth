@@ -33,13 +33,11 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 
 ### 1. The liquid glass
 
-Everything has it but one card, see [DESIGN.md](DESIGN.md). Still to do or to see:
+Everything has it, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
 - HDR video behind it was tried live and is good. Still to try: a busy graphics card, the second monitor for a day, a driver reset. Its memory over many hours.
-- The Tint slider in the settings does nothing to this glass. It could set how black or white that is.
 - The drop at rest on the app in use, as rust-glass has it on the chosen tab.
-- The card of a window that is being dragged still has the older glass.
-- Menus and the settings light up what is pointed at as before; the drop is not there yet.
+- Menus keep the plain highlight, on purpose. The settings have it as well; the drop could go there.
 
 ### 2. Arke in the same look
 

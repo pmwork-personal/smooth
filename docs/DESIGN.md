@@ -88,7 +88,7 @@ Rules that were learned the hard way:
 ### Liquid glass
 
 All glass with the live backdrop is drawn by us, in both themes (`compose/liquid.rs`, `liquid.hlsl`): pills, panels, cards, menus, tips, folder cards in Start and the
-settings. The glass described above is what they fall back to, and what the card of a carried window still has. The optics come from
+settings. The glass described above is what they fall back to, and nothing else has it any more. The optics come from
 [rust-glass](https://github.com/MasterKPG/rust-glass) (MIT or Apache-2.0, see `liquid.NOTICE`), written anew for DirectX 11 and cut down to what is used. The
 library itself draws whole windows with an engine of its own.
 
@@ -101,6 +101,12 @@ library itself draws whole windows with an engine of its own.
 - **What lies on our own glass** (menus, tips, folder cards, the settings) has to show that as well, and the picture of the windows behind does not have it. So these
   get a second live picture, of the bar and the panels below them (`Panel::below`, `gather`), which the shader puts on the first (`scene_on`). It is a picture of its
   own because it is as it is stored, while the other is in floats. Tips glide along the bar, so theirs is one sheet as wide as the screen.
+- **The card of a carried window** is on the pointer. Its sheet is only a little larger than the card and goes along with it (`Panel::rides`, `along`), and so does the part
+  of the live pictures it looks at.
+- **What follows the pointer is never told to a spring.** Every movement would start that anew, and it sets out only once the pointer rests: the place where the window
+  lands was 0.85 s behind. `Mark` is put there at once, and only its size opens on a spring. Test with a pointer that never stops.
+- **No faint colour over a large area.** It has only a few steps from nothing to there, and each is a stripe, above all in HDR. Pictures taken off screen do not show it. Light
+  belongs along an edge, where a step is a pixel or two.
 - **The light theme** is the same glass with white in it instead of black (`Material::white`, `WHITE`), and a fine shade along the edge where the dark one has light.
 - **The drop** goes to what would light up under the pointer: `Page::over`, then `drop_over` for its shape. In a wide one there is text, so that is hardly
   bent. A pill it goes around swells to its size (`Glass::swell`) and goes on bending, and the drop bends that again. The coloured light of the Start pill

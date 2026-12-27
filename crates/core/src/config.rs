@@ -195,8 +195,6 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
-    pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -506,17 +504,7 @@ impl Default for General {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self {
-            theme: Theme::Auto,
-            glass: Glass::Live,
-            tint: 0.62,
-            accent: String::new(),
-            font: String::new(),
-            style: MotionStyle::Springy,
-            speed: MotionSpeed::Normal,
-            marquee: true,
-            album_colour: true,
-        }
+        Self { theme: Theme::Auto, glass: Glass::Live, accent: String::new(), font: String::new(), style: MotionStyle::Springy, speed: MotionSpeed::Normal, marquee: true, album_colour: true }
     }
 }
 impl Default for Bar {
@@ -665,7 +653,6 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             crate::start::tidy(pins, &mut self.bar.start_folders);
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -839,8 +826,8 @@ mod tests {
     }
     #[test]
     fn one_bad_value_costs_one_value() {
-        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
-        assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
+        let c = Config::parse("[look]\ntheme = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
+        assert_eq!((c.look.glass, c.look.theme, c.general.name.as_str(), c.general.size), (Glass::Solid, Theme::Auto, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
@@ -862,8 +849,8 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        let c = Config::parse("[look]\naccent = \"red\"\n[alerts]\nseconds = 0\n");
+        assert_eq!((c.look.accent.as_str(), c.alerts.seconds), ("", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

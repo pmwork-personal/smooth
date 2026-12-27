@@ -380,6 +380,7 @@ struct Pane {
     /// The sheet of its drop, and the picture of what is on the panel.
     upper: Option<(SpriteVisual, ContainerVisual)>,
     at: Rect,
+    rides: bool,
 }
 /// What the thread needs to draw on one.
 struct Fresh {
@@ -388,6 +389,7 @@ struct Fresh {
     under: Option<GraphicsCaptureItem>,
     upper: Option<(GraphicsCaptureItem, IDXGISwapChain1)>,
     frosted: Option<f32>,
+    rides: bool,
     chain: IDXGISwapChain1,
     at: Rect,
 }
@@ -402,6 +404,8 @@ pub struct Panel<'a> {
     pub below: Vec<ContainerVisual>,
     /// It goes from one place to the next beside that, so its sheet is as wide as the screen.
     pub glides: bool,
+    /// It is on the pointer, and its sheet goes along with it.
+    pub rides: bool,
     /// There is a drop over what is pointed at on it.
     pub drops: bool,
     /// How far in it is frosted whole, in units of the interface, if that is sooner than on a panel: what is small has words near its edge.
@@ -444,8 +448,18 @@ impl<T> Hand<T> {
     }
 }
 
-/// Put pictures of these into `to`, as far as they are at `at`.
-fn gather(to: &ContainerVisual, all: &[ContainerVisual], at: Rect) -> Result<()> {
+/// So much of a sheet that goes along with its glass is around that, in pixels.
+fn around(k: f32) -> f32 {
+    (SWINGS * k).round()
+}
+/// Where such a sheet is.
+fn along(g: &Glass, k: f32, solid: bool) -> Result<ExpressionAnimation> {
+    let by = around(k);
+    let at = format!("Floor(g.px - g.w * g.ax) - {by}, Floor(g.py - g.h * g.ay) - {by}");
+    g.expr(&HSTRING::from(if solid { format!("Vector3({at}, 0)") } else { format!("Vector2({at})") }))
+}
+/// Put pictures of these into `to`, as far as they are at `at`, or where `rides` is.
+fn gather(to: &ContainerVisual, all: &[ContainerVisual], at: Rect, rides: Option<(&Glass, f32)>) -> Result<()> {
     let c = to.Compositor()?;
     let kids = to.Children()?;
     kids.RemoveAll()?;
@@ -454,6 +468,9 @@ fn gather(to: &ContainerVisual, all: &[ContainerVisual], at: Rect) -> Result<()>
         let live = c.CreateVisualSurface()?;
         live.SetSourceVisual(v)?;
         live.SetSourceOffset(Vector2 { X: at.x, Y: at.y })?;
+        if let Some((g, scale)) = rides {
+            live.StartAnimation(h!("SourceOffset"), &along(g, scale, false)?)?;
+        }
         live.SetSourceSize(size)?;
         let s = c.CreateSpriteVisual()?;
         s.SetSize(size)?;
@@ -627,6 +644,10 @@ impl Liquid {
         // Another size than it was made for: that needs another sheet.
         let stays = |p: &Pane| {
             all.iter().find(|a| a.glass.root == p.root).is_some_and(|a| {
+                if p.rides {
+                    let r = a.glass.target().rect;
+                    return !a.open || (r.w - p.at.w + 2.0 * around(k)).abs() < 1.5 && (r.h - p.at.h + 2.0 * around(k)).abs() < 1.5;
+                }
                 if a.open && (!a.grown || high(a.glass.target().rect)) {
                     fits(a.glass.target().rect, p.at)
                 } else {
@@ -652,7 +673,7 @@ impl Liquid {
             if let Some(p) = self.panes.iter_mut().find(|p| p.root == a.glass.root) {
                 if p.below != a.below {
                     if let Some(u) = &p.under {
-                        gather(u, &a.below, p.at)?;
+                        gather(u, &a.below, p.at, p.rides.then_some((a.glass, k)))?;
                         p.below = a.below.clone();
                     }
                 }
@@ -666,6 +687,9 @@ impl Liquid {
             let mut at = rect(l, t, (r.right() + by).min(self.window.0).ceil() - l, (r.bottom() + by).min(self.window.1).ceil() - t);
             if a.glides {
                 (at.x, at.w) = (0.0, self.window.0);
+            }
+            if a.rides {
+                at = rect(0.0, 0.0, (r.w + 2.0 * around(k)).ceil(), (r.h + 2.0 * around(k)).ceil());
             }
             if at.w >= 1.0 && at.h >= 1.0 {
                 let pane = self.pane(behind, a, at)?;
@@ -685,6 +709,9 @@ impl Liquid {
         let live = c.CreateVisualSurface()?;
         live.SetSourceVisual(behind.scene())?;
         live.SetSourceOffset(Vector2 { X: at.x, Y: at.y })?;
+        if a.rides {
+            live.StartAnimation(h!("SourceOffset"), &along(a.glass, k, false)?)?;
+        }
         live.SetSourceSize(size)?;
         let source = c.CreateSpriteVisual()?;
         source.SetSize(size)?;
@@ -695,7 +722,7 @@ impl Liquid {
         } else {
             let u = c.CreateContainerVisual()?;
             u.SetSize(size)?;
-            gather(&u, &a.below, at)?;
+            gather(&u, &a.below, at, a.rides.then_some((a.glass, k)))?;
             self.hidden.Children()?.InsertAtTop(&u)?;
             Some(u)
         };
@@ -704,6 +731,9 @@ impl Liquid {
         sheet.SetSize(size)?;
         sheet.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
         sheet.SetBrush(&c.CreateSurfaceBrushWithSurface(&surface)?)?;
+        if a.rides {
+            sheet.StartAnimation(h!("Offset"), &along(a.glass, k, true)?)?;
+        }
         if a.grown {
             let (from, to) = (PANEL.0 * k, PANEL.1 * k);
             sheet.StartAnimation(h!("Opacity"), &a.glass.expr(&HSTRING::from(format!("Clamp((g.h - {from}) / {}, 0, 1)", to - from)))?)?;
@@ -712,7 +742,7 @@ impl Liquid {
         let (upper, drawn) = if a.drops {
             let seen = c.CreateContainerVisual()?;
             seen.SetSize(size)?;
-            gather(&seen, &[a.glass.content.clone(), a.glass.above.clone()], at)?;
+            gather(&seen, &[a.glass.content.clone(), a.glass.above.clone()], at, None)?;
             self.hidden.Children()?.InsertAtTop(&seen)?;
             let (chain, surface) = self::sheet(&self.dev, &c, at.w as u32, at.h as u32)?;
             let v = c.CreateSpriteVisual()?;
@@ -728,9 +758,9 @@ impl Liquid {
         self.count += 1;
         if let Ok(mut f) = self.fresh.lock() {
             let under = under.as_ref().map(GraphicsCaptureItem::CreateFromVisual).transpose()?;
-            f.push(Hand(Fresh { id: self.count, item: GraphicsCaptureItem::CreateFromVisual(&source)?, under, upper: drawn, frosted: a.frosted, chain, at }));
+            f.push(Hand(Fresh { id: self.count, item: GraphicsCaptureItem::CreateFromVisual(&source)?, under, upper: drawn, frosted: a.frosted, rides: a.rides, chain, at }));
         }
-        Ok(Pane { id: self.count, root: a.glass.root.clone(), sheet, source, below: a.below.clone(), under, upper, at })
+        Ok(Pane { id: self.count, root: a.glass.root.clone(), sheet, source, below: a.below.clone(), under, upper, at, rides: a.rides })
     }
     /// A picture of what is on this pill, where it is on the strip.
     fn seen(&self, g: &Glass) -> Result<SpriteVisual> {
@@ -961,6 +991,7 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         for p in &mut panes {
             let Some((_, m)) = wish.panes.iter().find(|w| w.0 == p.id) else { continue };
             let r = place(m).0.offset(-p.at.x, top - p.at.y);
+            let r = if p.rides { rect(around(k), around(k), r.w, r.h) } else { r };
             let round = m.0[4].value(then);
             let mut fresh = p.live.take(&d.dc, &p.scene)?;
             if let Some((live, pic, _)) = &p.under {
@@ -1068,6 +1099,7 @@ struct Board {
     under: Option<(Live, ID3D11Texture2D, ID3D11ShaderResourceView)>,
     upper: Option<Upper>,
     frosted: Option<f32>,
+    rides: bool,
     /// As it was drawn last.
     was: (Rect, f32),
 }
@@ -1089,6 +1121,7 @@ impl Board {
         Ok(Board {
             upper,
             frosted: f.frosted,
+            rides: f.rides,
             under,
             id: f.id,
             live: Live::new(dev, &f.item, DirectXPixelFormat::R16G16B16A16Float)?,

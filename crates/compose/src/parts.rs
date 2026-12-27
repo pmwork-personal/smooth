@@ -118,6 +118,101 @@ impl Frame {
     }
 }
 
+/// The place something goes to when it is let go. It is exactly where the pointer puts it, at every moment: on a spring that is told a new place with
+/// every movement it would only set out once the pointer rests. Only its size opens on one.
+pub struct Mark {
+    /// Does not move itself, so that it can be looked at from elsewhere.
+    pub visual: ContainerVisual,
+    place: ShapeVisual,
+    geo: CompositionRoundedRectangleGeometry,
+    line: f32,
+    /// Where the light along the lower edge begins, and where it gets stronger.
+    glow: [CompositionColorGradientStop; 2],
+    at: Cell<Option<Rect>>,
+}
+/// How high that light is, as so many times the outline. Spread over all of the place, each of its few steps would be a stripe one can see,
+/// above all on an HDR screen.
+const GLOW: f32 = 26.0;
+impl Mark {
+    /// `line`: thickness of the outline. Lit by the accent from below.
+    pub fn new(gfx: &Gfx, line: f32, accent: Color, dark: bool) -> Result<Mark> {
+        let c = &gfx.compositor;
+        let (visual, place) = (c.CreateContainerVisual()?, c.CreateShapeVisual()?);
+        place.SetOpacity(0.0)?;
+        visual.Children()?.InsertAtTop(&place)?;
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+        let light = |stops: &[(f32, Color)]| -> Result<CompositionLinearGradientBrush> {
+            let b = c.CreateLinearGradientBrush()?;
+            b.SetStartPoint(v2(0.0, 0.0))?;
+            b.SetEndPoint(v2(0.0, 1.0))?;
+            stops.iter().try_for_each(|(at, col)| b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(*col))?))?;
+            Ok(b)
+        };
+        let a = |v: f32| accent.alpha(v);
+        // It has to be seen over anything, so it is never without colour.
+        let edge = accent.mix(if dark { Color::WHITE } else { Color::BLACK }, 0.35).alpha(0.6);
+        let inside = light(&[(0.0, a(0.0)), (0.0, a(0.0)), (0.6, a(0.1)), (1.0, a(0.36))])?;
+        let glow = [inside.ColorStops()?.GetAt(1)?, inside.ColorStops()?.GetAt(2)?];
+        shape.SetFillBrush(&inside)?;
+        shape.SetStrokeBrush(&light(&[(0.0, edge), (0.5, a(0.6)), (1.0, a(1.0))])?)?;
+        shape.SetStrokeThickness(line)?;
+        place.Shapes()?.Append(&shape)?;
+        Ok(Mark { visual, place, geo, line, glow, at: Cell::new(None) })
+    }
+    pub fn at(&self) -> Option<Rect> {
+        self.at.get()
+    }
+    /// `from`: what it opens out of, if it is not there yet.
+    pub fn go(&self, r: Rect, from: Option<Rect>, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        let was = self.at.replace(Some(r));
+        if was == Some(r) {
+            return Ok(());
+        }
+        // It swings a little past its size, and what is beside a visual of shapes is cut off.
+        let room = (r.w.max(r.h) * 0.04 + self.line).ceil();
+        self.place.SetOffset(v3(r.x - room, r.y - room))?;
+        if was.is_some_and(|w| (w.w, w.h) == (r.w, r.h)) {
+            return Ok(());
+        }
+        self.place.SetSize(v2(r.w + 2.0 * room, r.h + 2.0 * room))?;
+        let high = (GLOW * self.line / r.h.max(1.0)).min(1.0);
+        self.glow[0].SetOffset(1.0 - high)?;
+        self.glow[1].SetOffset(1.0 - high * 0.4)?;
+        let i = self.line / 2.0;
+        let q = (radius - i).max(0.0);
+        self.geo.SetCornerRadius(v2(q, q))?;
+        let inner = |(l, t, e, b): (f32, f32, f32, f32)| Frame::parts(rect(room + l + i, room + t + i, (e - l - self.line).max(1.0), (b - t - self.line).max(1.0)));
+        let whole = inner((0.0, 0.0, r.w, r.h));
+        // What of that lies on it. Nothing beside it could be seen.
+        let start = match (was, from) {
+            (Some(w), _) => Some((0.0, 0.0, w.w.min(r.w), w.h.min(r.h))),
+            (None, f) => f.map(|f| {
+                let x = |v: f32| (v - r.x).clamp(0.0, r.w);
+                let y = |v: f32| (v - r.y).clamp(0.0, r.h);
+                (x(f.x), y(f.y), x(f.right()), y(f.bottom()))
+            }),
+        };
+        match (start, on) {
+            (Some(s), Some(k)) => {
+                inner(s).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
+                whole.into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(k), Duration::ZERO))?;
+            }
+            _ => whole.into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?,
+        }
+        if was.is_none() {
+            fade(&self.place, None, 1.0, time, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+    pub fn hide(&self, time: Duration) -> Result<()> {
+        if self.at.take().is_some() {
+            fade(&self.place, None, 0.0, time, Duration::ZERO)?;
+        }
+        Ok(())
+    }
+}
+
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,
