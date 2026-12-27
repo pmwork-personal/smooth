@@ -1,8 +1,10 @@
 //! Notification-area icons. Programs send them to whatever window is called `Shell_TrayWnd`;
 //! this one stands in front of Explorer's, keeps a copy, and passes every message on.
 use crate::image::{self, Pixels};
+use crate::tray_missed::Found;
 use crate::util::{hwnd, id, text};
 use crate::Post;
+use smooth_core::tray_kept::{self, Kept};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
@@ -29,6 +31,8 @@ pub struct Icon {
     version: u32,
     /// It wants the ordinary label, although it could show something of its own.
     plain_tip: bool,
+    /// Nobody knows what it wants to be told, so a click opens this program instead.
+    opens: String,
 }
 
 impl Icon {
@@ -55,17 +59,22 @@ impl Icon {
 }
 
 fn pin_key(r: &Request, by_guid: bool) -> String {
-    if by_guid {
-        return format!("guid:{:032x}", r.guid);
+    key_of(if by_guid { r.guid } else { 0 }, r.hwnd, r.uid)
+}
+fn key_of(guid: u128, w: isize, uid: u32) -> String {
+    if guid != 0 {
+        return format!("guid:{guid:032x}");
     }
-    let h = hwnd(r.hwnd);
-    if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
-        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+    if let Some(path) = crate::util::process_path(window_pid(w)) {
+        return format!("app:{}:{uid}", crate::util::file_stem(&path).to_lowercase());
     }
     // A higher-integrity process may not allow a query for its executable.
+    format!("class:{}:{uid}", class(w))
+}
+fn class(w: isize) -> String {
     let mut name = [0u16; 256];
-    let len = unsafe { GetClassNameW(h, &mut name) };
-    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
+    let len = unsafe { GetClassNameW(hwnd(w), &mut name) };
+    String::from_utf16_lossy(&name[..len as usize])
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +177,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             false
         }),
         ADD | MODIFY => {
-            if r.what == MODIFY && at.is_none() {
+            // Told that it is gone, a program may send all of it again. If this is all of it, that is not needed.
+            let whole = r.flags & (NIF_MESSAGE | NIF_ICON).0 == (NIF_MESSAGE | NIF_ICON).0;
+            if r.what == MODIFY && at.is_none() && !whole {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -184,6 +195,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
                 o.callback = r.callback;
+                o.opens.clear();
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
@@ -264,6 +276,110 @@ struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     restart: Restart,
+    /// What was last written down, without pictures and labels: those change all the time.
+    kept: Vec<(isize, u32, u128, u32, u32, bool)>,
+    /// Every icon there was, now or before.
+    known: Vec<Kept>,
+    /// How often the clock has ticked, and which icons were asked for by themselves.
+    ticks: u32,
+    asked: Vec<String>,
+}
+impl Host {
+    fn marks(&self) -> Vec<(isize, u32, u128, u32, u32, bool)> {
+        self.icons.iter().map(|i| (i.hwnd, i.uid, i.guid, i.callback, i.version, i.hidden)).collect()
+    }
+    /// Write them down for the next run. `last`: this one ends, so the pictures as they are now as well.
+    fn keep(&mut self, last: bool) {
+        let marks = self.marks();
+        if last || marks != self.kept {
+            self.kept = marks;
+            let now: Vec<Kept> = self.icons.iter().filter(|i| i.image.is_some() && i.callback != 0).map(kept).collect();
+            self.known = tray_kept::merge(now, &self.known);
+            // Next to the old one and then in its place, so there is always a whole one.
+            let (file, new) = (kept_file(), kept_file().with_extension("new"));
+            let _ = std::fs::write(&new, tray_kept::write(&self.known)).and_then(|_| std::fs::rename(&new, &file));
+        }
+    }
+}
+/// Explorer has icons that never came to us. Their programs are asked once more, this time each window by itself, as those that only hear
+/// messages do not hear what is said to all. Whoever still says nothing by the next time gets the icon back from what is known.
+/// Returns the windows to ask, and whether there is a new icon.
+fn take_in(host: &mut Host, found: Vec<Found>) -> (Vec<isize>, bool) {
+    let (mut ask, before) = (vec![], host.icons.len());
+    for f in found {
+        if host.icons.iter().any(|i| i.matches(f.guid, f.hwnd, f.uid)) {
+            continue;
+        }
+        // Not by its window: one with a GUID is found by another one every time.
+        let key = key_of(f.guid, f.hwnd, f.uid);
+        if !host.asked.contains(&key) {
+            host.asked.push(key);
+            ask.extend(if f.guid != 0 { f.windows } else { vec![f.hwnd] });
+            continue;
+        }
+        let known = host.known.iter().find(|k| k.key == key);
+        // By its GUID an icon is found, but not the window that wants to hear of clicks.
+        let of_kind = |k: &Kept| f.windows.iter().copied().find(|w| tray_kept::alike(&class(*w), &k.class));
+        let window = if f.guid != 0 { known.and_then(of_kind) } else { Some(f.hwnd) };
+        let icon = Icon { hwnd: f.hwnd, uid: f.uid, guid: f.guid, pin_key: key, tip: f.tip, image: f.image.map(|p| p.into()), ..Default::default() };
+        host.icons.push(match known.zip(window) {
+            Some((k, w)) => Icon { hwnd: w, callback: k.callback, version: k.version, plain_tip: k.plain_tip, tip: k.tip.clone(), image: picture(k).or(icon.image.clone()), ..icon },
+            None => Icon { opens: crate::util::process_path(window_pid(f.hwnd)).unwrap_or_default(), ..icon },
+        });
+    }
+    (ask, host.icons.len() != before)
+}
+fn picture(k: &Kept) -> Option<std::sync::Arc<Pixels>> {
+    k.picture().map(|bgra| Pixels { w: k.w, h: k.h, bgra }.into())
+}
+fn kept_file() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray.json")
+}
+/// The program of a window, and when it was started.
+fn whose(w: isize) -> Option<(u32, u64)> {
+    let pid = unsafe { IsWindow(Some(hwnd(w))).as_bool() }.then(|| window_pid(w))?;
+    Some((pid, crate::util::started(pid)))
+}
+fn kept(i: &Icon) -> Kept {
+    let (pid, born) = whose(i.hwnd).unwrap_or_default();
+    let (w, h, pixels) = i.image.as_ref().map_or_else(Default::default, |p| (p.w, p.h, tray_kept::hex(&p.bgra)));
+    Kept {
+        hwnd: i.hwnd as i64,
+        uid: i.uid,
+        guid: format!("{:x}", i.guid),
+        key: i.pin_key.clone(),
+        class: class(i.hwnd),
+        there: true,
+        tip: i.tip.clone(),
+        plain_tip: i.plain_tip,
+        hidden: i.hidden,
+        callback: i.callback,
+        version: i.version,
+        pid,
+        born,
+        w,
+        h,
+        pixels,
+    }
+}
+/// The icons of the last run whose programs are still there.
+fn from_last_run(known: &[Kept]) -> Vec<Icon> {
+    let back = tray_kept::still(known, |w| whose(w as isize));
+    back.into_iter()
+        .map(|k| Icon {
+            hwnd: k.hwnd as isize,
+            uid: k.uid,
+            guid: u128::from_str_radix(&k.guid, 16).unwrap_or(0),
+            image: picture(&k),
+            pin_key: k.key,
+            tip: k.tip,
+            hidden: k.hidden,
+            callback: k.callback,
+            version: k.version,
+            plain_tip: k.plain_tip,
+            opens: String::new(),
+        })
+        .collect()
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -408,6 +524,14 @@ unsafe fn lend_tasks(h: HWND) -> isize {
 }
 
 const RAISE: usize = 1;
+/// In ticks of two seconds, how long after the start we look for icons that we missed. Later ones come to us anyway.
+const LOOKS: [u32; 5] = [2, 4, 8, 16, 45];
+/// What was found, on its way from the thread that looked.
+static FOUND: Mutex<Vec<Found>> = Mutex::new(vec![]);
+fn found() -> u32 {
+    static M: OnceLock<u32> = OnceLock::new();
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SmoothShellTrayFound")) })
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -461,7 +585,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.ticks += 1;
+                    if LOOKS.contains(&host.ticks) {
+                        let to = id(h);
+                        crate::util::thread("missed icons", move || {
+                            *FOUND.lock().unwrap() = crate::tray_missed::search();
+                            let _ = PostMessageW(Some(hwnd(to)), found(), WPARAM(0), LPARAM(0));
+                        });
+                    }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
+                    host.keep(false);
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
@@ -473,12 +606,34 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_CLOSE => {
+                HOST.with_borrow_mut(|host| {
+                    if let Some(host) = host {
+                        host.keep(true);
+                    }
+                });
                 let _ = DestroyWindow(h);
                 LRESULT(0)
             }
             WM_DESTROY => {
                 let _ = RemovePropW(h, w!("TaskbandHWND"));
                 PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ if m == found() => {
+                let list = std::mem::take(&mut *FOUND.lock().unwrap());
+                let mut ask = vec![];
+                let new = HOST.with_borrow_mut(|host| {
+                    let host = host.as_mut()?;
+                    let new;
+                    (ask, new) = take_in(host, list);
+                    new.then(|| (host.post.clone(), host.icons.clone()))
+                });
+                if let Some((p, i)) = new {
+                    p(Event::Icons(i));
+                }
+                for w in ask {
+                    let _ = PostMessageW(Some(hwnd(w)), RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                }
                 LRESULT(0)
             }
             // Everything else that programs ask of the taskbar goes to the real one.
@@ -497,7 +652,13 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        // Whoever answers below sends a newer picture for the same icon.
+        let known = tray_kept::all(&std::fs::read_to_string(kept_file()).unwrap_or_default());
+        let icons = from_last_run(&known);
+        if !icons.is_empty() {
+            post(Event::Icons(icons.clone()));
+        }
+        HOST.set(Some(Host { icons, post, restart: Restart::default(), kept: vec![], known, ticks: 0, asked: vec![] }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -602,6 +763,13 @@ pub fn windows(i: &Icon) -> Vec<isize> {
 }
 /// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
+    if !i.opens.is_empty() {
+        // Most programs that are there already come to the front when they are started again.
+        if matches!(c, Click::Left) {
+            crate::util::run(&i.opens, "", false);
+        }
+        return;
+    }
     unsafe {
         if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
             return;
@@ -666,10 +834,58 @@ mod tests {
         b
     }
     #[test]
+    fn an_icon_survives_being_written_down() {
+        // A window of our own, so there is one with a program behind it.
+        let w = unsafe { CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let icon = Icon {
+            hwnd: id(w),
+            uid: 3,
+            guid: 0x5048_7227_0000_0000_0000_0000_0000_0001,
+            pin_key: "app:x:3".into(),
+            tip: "Zażółć".into(),
+            image: Some(Pixels { w: 1, h: 2, bgra: vec![1, 2, 3, 4, 5, 6, 7, 255] }.into()),
+            hidden: false,
+            callback: 0x8001,
+            version: 4,
+            plain_tip: true,
+            opens: String::new(),
+        };
+        let text = tray_kept::write(&[kept(&icon)]);
+        let whole = |text: &str| tray_kept::still(&tray_kept::all(text), |w| whose(w as isize));
+        let (one, k) = (whole(&text), kept(&icon));
+        assert!(k.pid == std::process::id() && k.born > 0);
+        assert_eq!(one, [k]);
+        let _ = unsafe { DestroyWindow(w) };
+        assert!(whole(&text).is_empty(), "its window is gone");
+    }
+    #[test]
+    fn a_missed_icon_is_asked_for_and_then_taken_in() {
+        let w = unsafe { CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let (w, dot) = (id(w), || Pixels { w: 1, h: 1, bgra: vec![9; 4] });
+        let found = |uid, guid| Found { hwnd: w, windows: vec![w], uid, guid, tip: "old".into(), image: Some(dot()) };
+        let mut host = Host { icons: vec![], post: std::sync::Arc::new(|_| ()), restart: Restart::default(), kept: vec![], known: vec![], ticks: 0, asked: vec![] };
+        // Known from an earlier run, by its program and number, or by its GUID and the kind of its window.
+        let told = |uid, guid, callback| Kept { version: 4, ..kept(&Icon { hwnd: w, uid, guid, callback, tip: "Mail".into(), pin_key: key_of(guid, w, uid), ..Default::default() }) };
+        host.known = vec![told(3, 0, 0x8001), told(0, 77, 0x8002)];
+        assert_eq!(take_in(&mut host, vec![found(3, 0), found(0, 77), found(5, 0)]), (vec![w; 3], false), "asked first");
+        assert_eq!(take_in(&mut host, vec![found(3, 0), found(0, 77), found(5, 0)]), (vec![], true));
+        let got: Vec<_> = host.icons.iter().map(|i| (i.uid, i.guid, i.callback, i.version, i.tip.as_str(), i.opens.is_empty(), i.available())).collect();
+        assert_eq!(got, [(3, 0, 0x8001, 4, "Mail", true, true), (0, 77, 0x8002, 4, "Mail", true, true), (5, 0, 0, 0, "old", false, true)]);
+        assert_eq!(take_in(&mut host, vec![found(3, 0), found(0, 77), found(5, 0)]), (vec![], false), "only once");
+        // It sends its own after all.
+        let mut r = parse(&wire(ADD, 5, NIF_MESSAGE.0, "")).unwrap();
+        r.hwnd = w;
+        apply(&mut host.icons, &r, |_| None, drop);
+        assert!(host.icons.len() == 3 && host.icons[2].callback == 1234 && host.icons[2].opens.is_empty());
+        let _ = unsafe { DestroyWindow(hwnd(w)) };
+    }
+    #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
+        assert_eq!(go(&mut l, wire(MODIFY, 8, 7, "x")), Some(true), "unless it is all there");
+        l.clear();
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");

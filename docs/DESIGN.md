@@ -266,6 +266,16 @@ A program may show a window of its own when its icon is pointed at (`NIN_POPUPOP
 label only comes if no window has. Such programs look at where the window of the taskbar is to put theirs beside it, so ours lies where the bar is,
 invisible (`tray::stand`).
 
+When Smooth starts, it asks all programs to send their icons again (`TaskbarCreated`), as Explorer does. Some never answer: they only sent it once, only hear
+messages, or run as administrator and are not reached. Two things bring theirs back:
+
+1. **The last run.** The icons are written to `tray.json` when one comes, goes or changes how it wants to be called, and when Smooth ends. The next run begins with
+   those whose window still belongs to the same program, started at the same time. Whoever does answer sends a newer picture for the same icon.
+2. **Explorer.** After signing in, a program may have been there first, and its icon went to Explorer alone. Windows writes down every program that ever had one
+   (`NotifyIconSettings`), and tells of a window whether it has one now (`Shell_NotifyIconGetRect`). `tray_missed::search` asks for each window of those that run,
+   4, 8, 16, 32 and 90 seconds after the start. Whoever is missing is first asked by itself. By the next time the icon is taken in as it is: how the program wants to be
+   told of a click is known from an earlier run, as `tray.json` also keeps those that are not there now. If it was never seen, a click opens the program.
+
 Those that are not on the bar wait in a panel above it. That panel is the status island with more on it, not another page: its last row is painted by the
 same code, and the glass only uncovers what is above. An icon is dragged from one row to the other, or within one, and is shown where it would go
 (`State::tray_drag`). What the rows are, and what is remembered, is worked out in `core/tray.rs`.
@@ -371,6 +381,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
+| `tray.json` | the icons of the tray with their labels, for the next start |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |

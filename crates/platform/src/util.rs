@@ -44,6 +44,20 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// When a program was started, in the time of Windows; zero if that may not be known.
+pub fn started(pid: u32) -> u64 {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let (mut born, mut a, mut b, mut c) = Default::default();
+        let known = GetProcessTimes(p, &mut born, &mut a, &mut b, &mut c).is_ok();
+        let _ = CloseHandle(p);
+        if known {
+            (born.dwHighDateTime as u64) << 32 | born.dwLowDateTime as u64
+        } else {
+            0
+        }
+    }
+}
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }

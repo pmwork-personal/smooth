@@ -44,6 +44,14 @@ fn main() {
                 println!("pins: {:#?}", apps::taskbar_pins());
                 println!("recent: {}", apps::recent(8).len());
             }
+            // What Explorer has in its tray. Only asks.
+            "missed" => {
+                for f in tray_missed::search() {
+                    let path = util::process_path(wins::pid(util::hwnd(f.hwnd))).unwrap_or_default();
+                    println!("{} uid {} guid {} picture {:?} of {} windows", util::file_stem(&path), f.uid, f.guid != 0, f.image.map(|p| (p.w, p.h)), f.windows.len());
+                }
+                println!("{:?}", t.elapsed());
+            }
             "dump" => {
                 let mut v = apps::installed();
                 v.extend(apps::steam());

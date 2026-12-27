@@ -26,6 +26,7 @@ pub mod store;
 pub mod tasks;
 pub mod toast;
 pub mod tray;
+pub mod tray_kept;
 pub mod tray_menu;
 pub mod usage;
 

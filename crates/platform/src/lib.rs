@@ -25,6 +25,7 @@ pub mod start;
 pub mod stats;
 pub mod taskbar;
 pub mod tray;
+pub mod tray_missed;
 pub mod util;
 pub mod wallpaper;
 pub mod web;

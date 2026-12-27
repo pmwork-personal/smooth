@@ -86,6 +86,8 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 - **Do not disturb** is the setting of Windows, not one of Smooth's own.
 - **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.
 - **Files in Start** are found by Everything, Arke or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
+- **No tray icon is missed.** Some programs do not send theirs again when they are asked, or cannot be asked because they run as administrator. Smooth remembers
+  them from one run to the next, and after signing in it finds the ones that Explorer has and it has not.
 - **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does.
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
@@ -105,6 +107,7 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 | Start and Home together | `views/hub.rs`, `merged` in `shell/app.rs`, the second list (`side`) in `shell/surface.rs` |
 | The phone | `core/phone.rs`, `platform/phone.rs`, `views/phone.rs` |
 | Running like a drop | `pour`, `drip`, `wobble` and `swell` in `motion`; `Glass::pour`; `drop_in` in `shell/surface.rs` |
+| Tray icons that nobody sent again | `core/tray_kept.rs`, `platform/tray_missed.rs`; `keep`, `from_last_run` and `take_in` in `platform/tray.rs`; `probe missed` prints what Explorer has |
 | Whose cover it is | `core/covers.rs` |
 | Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
 | Who finds files for Start | `core/finding.rs`, `platform/files.rs`, `platform/ask.rs` |
@@ -178,7 +181,6 @@ quick settings and the updater.
 
 ## Open
 
-- **Not everything from 0.6.0 has been tried live here:** full-screen games, input methods, WPA3, the volume gesture of a touchpad.
-- What becomes of the clear edge when the graphics driver is reset has not been tried.
+What is not finished, what comes next and how a change is made is in [STATUS.md](STATUS.md). Besides that:
+
 - The card of Phone Link is not documented. If its form changes, the phone is left out.
-- Going back from Arke to Explorer in the settings has not been tried live yet.
