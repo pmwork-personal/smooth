@@ -331,7 +331,11 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
-            l.switch(tr("Do not disturb"), tr("The one of Windows. New ones wait quietly in the home panel"), st.do_not_disturb(), Act::Quiet(!st.do_not_disturb()));
+            let whose = if st.hushed_by_windows().is_some() { tr("The one of Windows. New ones wait quietly in the home panel") } else { tr("New ones wait quietly in the home panel") };
+            l.switch(tr("Do not disturb"), whose, st.do_not_disturb(), Act::Quiet(!st.do_not_disturb()));
+            l.toggle(tr("Together with Windows"), tr("One switch for both. Without it, banners show here while Windows keeps its own back"), cfg.alerts.with_windows, |c| {
+                c.alerts.with_windows ^= true
+            });
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);

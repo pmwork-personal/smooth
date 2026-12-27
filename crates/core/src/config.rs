@@ -440,7 +440,10 @@ pub struct SearchCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Alerts {
+    /// Our own switch, for our own banners.
     pub do_not_disturb: bool,
+    /// There is only one switch, that of Windows, instead of ours.
+    pub with_windows: bool,
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
@@ -559,7 +562,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, with_windows: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {

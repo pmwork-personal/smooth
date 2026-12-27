@@ -864,7 +864,7 @@ impl Overlay {
     /// Something is picked up. The drop lets go until something is pointed at again.
     pub fn let_drop(&mut self, motion: Motion) {
         for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.pop.iter_mut()).chain(self.fold.iter_mut()) {
-            s.page.over = None;
+            s.page.let_go(motion.content_out());
         }
         self.magnify(None, motion);
     }
@@ -1174,6 +1174,12 @@ impl Overlay {
             None => Ok(()),
         }
         .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+    }
+    /// The pointer moves over an island, in units of the interface.
+    pub fn shine(&self, i: Island, x: f32) {
+        if let Some((_, s)) = self.bar.iter().find(|b| b.0 == i) {
+            s.page.shine((x - s.rect.x) * self.scale);
+        }
     }
     pub fn lens_to(&mut self, x: f32) {
         self.points = Some(x);

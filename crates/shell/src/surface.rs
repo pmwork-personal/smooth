@@ -4,7 +4,7 @@ use crate::state::{Field, Lead, State, What};
 use crate::ui::{draw_sprite, Block, Ctx, Drawn, Fold, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Shine, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
@@ -320,6 +320,8 @@ pub struct Page {
     /// Nothing lights up under the pointer. Instead the drop goes there: `over` is what would light up, and how round it is.
     pub still: bool,
     pub over: Option<Place>,
+    /// The light on a button of several parts, and how large that was when it was made.
+    shine: Option<(Shine, (f32, f32))>,
     pub out: Out,
 }
 
@@ -356,6 +358,7 @@ impl Page {
             held: None,
             still: false,
             over: None,
+            shine: None,
             out: Out::default(),
         })
     }
@@ -1173,6 +1176,9 @@ impl Page {
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.lit.unwrap_or(s.r), s.glow?))));
         self.over = glow.filter(|_| self.still).map(|g| g.0);
         let glow = glow.filter(|_| !self.still);
+        // Several parts that look like one button: the drop goes around all of it, and light shows where in it the pointer is.
+        let parts = p.filter(|_| self.still).and_then(|p| self.spot(p)).is_some_and(|s| s.lit.is_some_and(|l| l.w > s.r.w + 1.0));
+        self.lighten(cx, parts)?;
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
@@ -1209,6 +1215,33 @@ impl Page {
             b.hover.hide(time)?;
         }
         Ok(())
+    }
+
+    fn lighten(&mut self, cx: &Cx, on: bool) -> Result<()> {
+        let size = (self.size.w, self.size.h);
+        if on && self.shine.as_ref().is_none_or(|s| s.1 != size) {
+            if let Some((old, _)) = self.shine.take() {
+                self.root.Children()?.Remove(&old.visual)?;
+            }
+            let s = Shine::new(cx.gfx, size, cx.scale, cx.st.pal.accent)?;
+            // Under what is painted.
+            self.root.Children()?.InsertBelow(&s.visual, &self.chrome.visual)?;
+            self.shine = Some((s, size));
+        }
+        self.shine.as_ref().map_or(Ok(()), |(s, _)| s.show(on, cx.motion.content_in()))
+    }
+    /// Nothing is pointed at any more: neither the drop nor the light stays.
+    pub fn let_go(&mut self, time: Duration) {
+        self.over = None;
+        if let Some((s, _)) = &self.shine {
+            let _ = s.show(false, time);
+        }
+    }
+    /// The pointer is that far from the left side of the page, in pixels.
+    pub fn shine(&self, x: f32) {
+        if let Some((s, _)) = &self.shine {
+            let _ = s.to(x);
+        }
     }
 
     /// The frame that shows where the keyboard is.

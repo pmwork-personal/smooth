@@ -104,9 +104,9 @@ library itself draws whole windows with an engine of its own.
 - **The card of a carried window** is on the pointer. Its sheet is only a little larger than the card and goes along with it (`Panel::rides`, `along`), and so does the part
   of the live pictures it looks at.
 - **What follows the pointer is never told to a spring.** Every movement would start that anew, and it sets out only once the pointer rests: the place where the window
-  lands was 0.85 s behind. `Mark` is put there at once, and only its size opens on a spring. Test with a pointer that never stops.
+  lands was 0.85 s behind. `Mark` and `Shine`, the light in the Start pill, are put there at once, and only the size of `Mark` opens on a spring. Test with a pointer that never stops.
 - **No faint colour over a large area.** It has only a few steps from nothing to there, and each is a stripe, above all in HDR. Pictures taken off screen do not show it. Light
-  belongs along an edge, where a step is a pixel or two.
+  belongs along an edge, where a step is a pixel or two; `slab` sees to that for whatever is taller than a tile.
 - **The light theme** is the same glass with white in it instead of black (`Material::white`, `WHITE`), and a fine shade along the edge where the dark one has light.
 - **The drop** goes to what would light up under the pointer: `Page::over`, then `drop_over` for its shape. In a wide one there is text, so that is hardly
   bent. A pill it goes around swells to its size (`Glass::swell`) and goes on bending, and the drop bends that again. The coloured light of the Start pill
@@ -339,7 +339,8 @@ the time of that file and its write-ahead log: asking Windows for the list takes
 50 of them was all the work an idle Smooth did (`core/looks.rs`). If reading ever stops working, the icon of the app
 is shown instead.
 
-"Do not disturb" is the one of Windows, so that there is only one. It is read officially with every look for notifications; to change it, `platform/quiet.rs`
+"Do not disturb" is a switch of our own, so Windows can keep its banners back while ours are shown: notifications get into its list either way, and that is where we read
+them. With `alerts.with_windows` there is only one, that of Windows. It is read officially with every look for notifications; to change it, `platform/quiet.rs`
 uses the undocumented object behind the switch in the settings of Windows.
 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app

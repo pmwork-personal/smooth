@@ -47,6 +47,8 @@ Switch on “Search this PC” in Arke
 Take out of the folder
 The folders could not be read. Try again under Start and search in the settings.
 The one of Windows. New ones wait quietly in the home panel
+Together with Windows
+One switch for both. Without it, banners show here while Windows keeps its own back
 Ungroup
 Windows Explorer
 Windows does not let its “Do not disturb” be changed

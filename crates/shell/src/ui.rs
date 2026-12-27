@@ -501,6 +501,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+/// How high the light on something that is on can be, in units of the interface.
+const GLOW: f32 = 62.0;
 /// See `Ui::slab`. Only an edge, with light from above on it. What is on is lit by the accent from below, as the Start pill is.
 pub fn slab(p: &Painter, c: &Palette, r: Rect, q: f32, look: Slab) {
     if !p.sees(r) {
@@ -509,9 +511,20 @@ pub fn slab(p: &Painter, c: &Palette, r: Rect, q: f32, look: Slab) {
     let a = |v: f32| c.accent.alpha(v);
     // Light on black glass, and shade on white.
     let line = |v: f32| if c.dark { Color::WHITE.alpha(v) } else { Color::BLACK.alpha(v * 0.7) };
+    // The light is no higher than this. Spread over something tall, each of its few steps would be a stripe one can see, above all in HDR.
+    let tall = r.h > GLOW + 4.0;
+    let up = |v: f32| 1.0 - GLOW / r.h.max(1.0) * (1.0 - v);
+    let lit = |least: f32, most: f32, tile: [f32; 2]| match tall {
+        true => vec![(0.0, a(least)), (up(0.25), a(least)), (up(0.55), a(least + (most - least) * 0.18)), (1.0, a(most))],
+        false => vec![(0.0, a(least)), (0.4, a(tile[0])), (0.75, a(tile[1])), (1.0, a(most))],
+    };
     let (fill, rim) = match look {
         Slab::Rest => {
-            let (top, low) = if c.dark { (0.02, 0.008) } else { (0.16, 0.064) };
+            let (top, low) = match (c.dark, tall) {
+                (true, true) => (0.013, 0.013),
+                (true, false) => (0.02, 0.008),
+                _ => (0.16, 0.064),
+            };
             (vec![(0.0, Color::WHITE.alpha(top)), (1.0, Color::WHITE.alpha(low))], [(0.0, line(0.19)), (0.5, line(0.07)), (1.0, line(0.12))])
         }
         // Light collects at the bottom.
@@ -519,8 +532,8 @@ pub fn slab(p: &Painter, c: &Palette, r: Rect, q: f32, look: Slab) {
             let deep = if c.dark { Color::WHITE } else { Color::BLACK };
             (vec![(0.0, deep.alpha(0.03)), (1.0, deep.alpha(0.075))], [(0.0, line(0.08)), (0.5, line(0.06)), (1.0, line(0.2))])
         }
-        Slab::Tinted => (vec![(0.0, a(0.0)), (0.4, a(0.03)), (0.75, a(0.17)), (1.0, a(0.46))], [(0.0, line(0.19)), (0.5, a(0.3)), (1.0, a(1.0))]),
-        Slab::Full => (vec![(0.0, a(0.05)), (0.4, a(0.14)), (0.75, a(0.4)), (1.0, a(0.75))], [(0.0, line(0.24)), (0.5, a(0.5)), (1.0, a(1.0))]),
+        Slab::Tinted => (lit(0.0, 0.46, [0.03, 0.17]), [(0.0, line(0.19)), (0.5, a(0.3)), (1.0, a(1.0))]),
+        Slab::Full => (lit(0.05, 0.75, [0.14, 0.4]), [(0.0, line(0.24)), (0.5, a(0.5)), (1.0, a(1.0))]),
     };
     p.fill_gradient(r, q, &fill, false);
     p.stroke_gradient(r, q, 1.0, &rim);
@@ -549,8 +562,9 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
+                // Together a little smaller than the icons of apps beside it: full squares look larger than those.
+                let (s, gap) = (r.h * 0.395, r.h * 0.052);
+                let q = rect(r.cx() + if dx < 0.0 { -s - gap } else { gap }, r.cy() + if dy < 0.0 { -s - gap } else { gap }, s, s);
                 p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
             }
         }

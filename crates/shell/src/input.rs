@@ -296,11 +296,16 @@ impl App {
             .map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        let shine = |me: &Self| {
+            if let (Some((_, Slot::Bar(i), _)), Some((x, _))) = (hit, at) {
+                me.screens[n].shine(i, x);
+            }
+        };
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
                 self.screens[n].lens_to(x);
             }
-            return;
+            return shine(self);
         }
         let was = std::mem::replace(&mut self.hover, hit);
         // Another surface than before: that one loses its highlight.
@@ -314,6 +319,7 @@ impl App {
         }
         if let Some((_, slot, place)) = hit {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+            shine(self);
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
                 self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }

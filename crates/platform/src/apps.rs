@@ -292,9 +292,11 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
         return steam_icon(app, px);
     }
+    icon_of(&item(id).ok()?, px)
+}
+fn icon_of(it: &IShellItem, px: i32) -> Option<Pixels> {
     unsafe {
-        let it = item(id).ok()?;
-        if let Some(p) = drawn(&it, px) {
+        if let Some(p) = drawn(it, px) {
             return Some(image::trim(p));
         }
         let f: IShellItemImageFactory = it.cast().ok()?;
@@ -303,6 +305,11 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         let _ = DeleteObject(b.into());
         p.map(image::trim)
     }
+}
+/// The icon that a program without one of its own has in Start. There it may be a file beside the program, which only the shortcut knows of.
+pub fn icon_in_start(exe: &str, px: i32) -> Option<Pixels> {
+    let it: IShellItem = unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{exe}")), None).ok()? };
+    icon_of(&it, px)
 }
 /// Is there an icon in this program? Some only give one to their windows.
 pub fn has_icon(exe: &str) -> bool {

@@ -162,7 +162,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "notes" | "notes-many" => {
             st.tab = Tab::Notes;
             if name == "notes-many" {
-                st.hushed = Some(true);
+                st.cfg.alerts.do_not_disturb = true;
                 st.notes = st.notes.iter().cycle().take(14).cloned().collect();
             }
             What::Home

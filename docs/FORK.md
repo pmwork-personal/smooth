@@ -84,6 +84,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
   A box that is one button gets it around all of it, like the weather with its forecast. It glides from one thing to the next, stretches on the
   way, and magnifies what is in it: a rounded square on icons, as wide as the part on others, and around the whole pill if that is one button. Such a pill
   grows with it, so both look like one larger drop, and the purple light of the Start pill is on the edge of that.
+- **In the Start pill** a light from the lower edge goes along with the pointer, under the text, as the drop is around all of it and does not say what a click will open.
 - Labels and previews stay clear of it. It lets go while something is dragged.
 - **Menus, tips, the settings and folder cards in Start** are the same glass as panels, and show what of ours is below them. On menus, tips and folder cards all of the blur is there
   right behind the edge: their words begin near it, and the icons below would show between them.
@@ -96,7 +97,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Started from a terminal, Smooth belongs to nobody** (`guard::let_go`). A terminal that is closed may end everything that was started from it, and the program was gone
   without a trace; only its guard was safe from that.
 - **Start folders** are read from Windows' own Start, once.
-- **Do not disturb** is the setting of Windows, not one of Smooth's own.
+- **Do not disturb** is Smooth's own and leaves Windows alone, so banners can show here and not there. *Together with Windows* in the settings makes it one switch for both.
 - **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.
 - **Files in Start** are found by Everything, Arke or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
 - **No tray icon is missed.** Some programs do not send theirs again when they are asked, or cannot be asked because they run as administrator. Smooth remembers

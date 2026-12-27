@@ -897,9 +897,13 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
-    /// Banners are held back. Ours follow Windows, and have a switch of their own where it does not say.
+    /// The switch is that of Windows, and Windows says how it stands.
+    pub fn hushed_by_windows(&self) -> Option<bool> {
+        self.hushed.filter(|_| self.cfg.alerts.with_windows)
+    }
+    /// Our banners are held back. That is up to our own switch, unless there is to be only one for both.
     pub fn do_not_disturb(&self) -> bool {
-        self.hushed.unwrap_or(false) || self.cfg.alerts.do_not_disturb
+        self.hushed_by_windows().unwrap_or(self.cfg.alerts.do_not_disturb)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -909,6 +913,18 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn do_not_disturb_is_ours_unless_it_goes_with_windows() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let mut on = |windows, ours, together| {
+            (st.hushed, st.cfg.alerts.do_not_disturb, st.cfg.alerts.with_windows) = (windows, ours, together);
+            st.do_not_disturb()
+        };
+        assert!(!on(Some(true), false, false), "Windows is quiet, and ours are shown all the same");
+        assert!(on(Some(false), true, false) && on(None, true, false));
+        assert!(on(Some(true), false, true) && !on(Some(false), true, true), "together, Windows decides");
+        assert!(on(None, true, true) && !on(None, false, true), "it does not say, so ours is all there is");
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

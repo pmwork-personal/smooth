@@ -238,13 +238,13 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::Quiet(on) => {
-                let windows = self.st.hushed.is_some();
-                if windows {
+                // Windows is only touched if there is one switch for both. Ours stays as it was then, for when they part again.
+                if self.st.hushed_by_windows().is_some() {
                     self.st.hushed = Some(on);
                     self.to.notes(notify::Cmd::Quiet(on));
+                } else {
+                    self.set(|c| c.alerts.do_not_disturb = on);
                 }
-                // One switch for both, so ours must not stay behind.
-                self.set(|c| c.alerts.do_not_disturb = on && !windows);
                 self.dirty = topic::ALL;
             }
             Act::Quick(lead) => {

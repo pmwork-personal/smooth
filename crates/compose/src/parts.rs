@@ -213,6 +213,48 @@ impl Mark {
     }
 }
 
+/// Light from the lower edge that goes along with the pointer, on a button that consists of several parts. It is put where the pointer is, never told
+/// to a spring; see `Mark`.
+pub struct Shine {
+    pub visual: ContainerVisual,
+    light: SpriteVisual,
+    /// How wide it is.
+    wide: f32,
+    on: Cell<bool>,
+}
+impl Shine {
+    /// `area`: all of the button. `k`: pixels for each unit of the interface.
+    pub fn new(gfx: &Gfx, area: (f32, f32), k: f32, accent: Color) -> Result<Shine> {
+        let c = &gfx.compositor;
+        let (visual, light) = (c.CreateContainerVisual()?, c.CreateSpriteVisual()?);
+        visual.SetSize(v2(area.0, area.1))?;
+        visual.SetOpacity(0.0)?;
+        let (wide, high) = (132.0 * k, area.1 * 0.92);
+        let b = c.CreateRadialGradientBrush()?;
+        b.SetEllipseCenter(v2(0.5, 1.0))?;
+        b.SetEllipseRadius(v2(0.5, 1.0))?;
+        for (at, strong) in [(0.0, 0.62), (0.45, 0.2), (1.0, 0.0)] {
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(accent.alpha(strong)))?)?;
+        }
+        light.SetSize(v2(wide, high))?;
+        light.SetOffset(v3(0.0, area.1 - high))?;
+        light.SetBrush(&b)?;
+        visual.Children()?.InsertAtTop(&light)?;
+        Ok(Shine { visual, light, wide, on: Cell::new(false) })
+    }
+    /// The pointer is there.
+    pub fn to(&self, x: f32) -> Result<()> {
+        let y = self.light.Offset()?.Y;
+        self.light.SetOffset(v3(x - self.wide / 2.0, y))
+    }
+    pub fn show(&self, on: bool, time: Duration) -> Result<()> {
+        if self.on.replace(on) == on {
+            return Ok(());
+        }
+        fade(&self.visual, None, on as u8 as f32, if on { time } else { time * 2 }, Duration::ZERO)
+    }
+}
+
 /// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,

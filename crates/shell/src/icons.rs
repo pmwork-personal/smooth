@@ -34,7 +34,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if key.contains(":\\") && ["png", "jpg", "jpeg", "ico", "webp", "bmp"].contains(&ext.as_str()) {
         return image::load(key, 96).ok();
     }
-    // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| ext == "exe" && !apps::has_icon(key)).and_then(wins::icon);
-    own.or_else(|| apps::icon(key, SIZE.load(Relaxed))).or_else(|| apps::sender_icon(key))
+    let px = SIZE.load(Relaxed);
+    // Without an icon in the program Windows would only give a blank one. Start may know a better one, and so may its window.
+    let bare = ext == "exe" && !apps::has_icon(key);
+    let own = if bare { apps::icon_in_start(key, px).or_else(|| window.and_then(wins::icon)) } else { None };
+    own.or_else(|| apps::icon(key, px)).or_else(|| apps::sender_icon(key))
 }
