@@ -46,6 +46,12 @@ pub enum Tick {
     Look,
     Cover,
     Tip,
+    /// Show the pictures that have arrived.
+    Icons,
+    /// A pin that was moved has reached its place.
+    Pins,
+    /// It has been held over the middle of another one for a moment.
+    PinRests,
     /// The pointer left a preview.
     Unhover,
     /// Nothing has come of what was started.
@@ -488,6 +494,9 @@ impl App {
     fn settle(&mut self) -> Option<Instant> {
         let changed = self.dirty != 0;
         self.guard();
+        for s in &self.screens {
+            s.warm(matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input), self.motion);
+        }
         if changed {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -681,6 +690,9 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Icons => self.dirty |= topic::ICONS,
+            Tick::Pins => self.pins_down(),
+            Tick::PinRests => self.pin_rests(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1098,11 +1110,12 @@ impl App {
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {
                 // Whatever is still in use will be asked for again.
-                if st.icons.borrow().len() > 500 {
+                if st.icons.borrow().len() > 1000 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
-                self.dirty |= topic::ICONS;
+                // They come in crowds, so several are painted at once.
+                self.after(Tick::Icons, 40);
             }
             Msg::Apps(v) => {
                 if st.apps == v {
@@ -1117,6 +1130,7 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                st.sort_apps();
                 if !st.cfg.bar.start_read && !std::mem::replace(&mut self.start_tried, true) {
                     jobs::start_pins(&self.link, st.apps.clone(), !self.run.hands_off);
                 }
@@ -1167,6 +1181,7 @@ impl App {
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
+                st.sort_apps();
                 st.icons.borrow_mut().remove(&id);
                 let start = st.cfg.bar.start_pins.is_some();
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
@@ -1327,6 +1342,8 @@ impl App {
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        // Two of its folders have a name of ours.
+        self.st.sort_apps();
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1570,6 +1587,11 @@ impl App {
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
+        // So much of an open folder has started that it is none any more.
+        let gone = |p: &Panel| matches!(&p.what, What::AppFolder(id) if !self.st.row_on(p.monitor).iter().any(|c| c.id() == id));
+        if self.shown.panel.as_ref().is_some_and(gone) {
+            self.close(!self.soft);
+        }
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -1932,6 +1954,7 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.st.pin_drag = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -2405,7 +2428,7 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins || was.bar.start_folders != now.bar.start_folders {
             // An open folder may be gone with its last app.
-            if self.st.folder.as_ref().is_some_and(|id| smooth_core::start::folder(&now.bar.start_folders, id).is_none()) {
+            if self.st.folder.as_ref().is_some_and(|id| self.st.start_folder(id).is_none()) {
                 self.st.folder = None;
             }
             crate::search::pins_changed(&mut self.st);

@@ -60,6 +60,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Quick(_) => tr("Quick settings").into(),
         What::Windows(id) => st.app_name(id),
         What::AppFolder(id) => bar::folder_name(st, id, st.monitor),
+        What::StartFolder(id) => st.start_folder(id).map_or(String::new(), |f| f.name.clone()),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
@@ -88,7 +89,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Hub => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | SEARCH | APPS,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -158,10 +159,10 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Nothing of the one half may flicker when the other changes, so even the results only take the place of the list.
-        What::Hub => ("hub".into(), format!("{}{:?}", st.draft(Field::Search).is_empty(), st.folder)),
+        What::Hub => ("hub".into(), st.draft(Field::Search).is_empty().to_string()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.folder)),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -175,6 +176,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::AppFolder(id) => bar::folder_size(st, sh, ctx, id),
+        // It takes its size from where it lies.
+        What::StartFolder(_) => (0.0, 0.0),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Hub => hub::size(st, ctx),
@@ -217,6 +220,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) | What::AppFolder(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
+        What::StartFolder(_) => 24.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Windows(_) => 24.0,
@@ -228,6 +232,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::AppFolder(id) => bar::folder(ui, id),
+        What::StartFolder(id) => start::fold(ui, id),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Hub => hub::draw(ui),
@@ -259,6 +264,7 @@ pub fn body(ui: &mut Ui, w: &What, right: bool) {
         What::Hub => start::body(ui),
         What::Home => home::body(ui),
         What::Start => start::body(ui),
+        What::StartFolder(id) => start::fold_body(ui, id),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),

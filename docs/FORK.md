@@ -16,6 +16,8 @@ README is still the original's, so where the two disagree, this page is right.
 - **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, and a click anywhere else
   brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
   with a single app is none.
+- **What runs steps out of its folder** and stands next to it for as long as it runs. With one app left there is no folder, and that one stands there itself. Thin
+  lines keep the apps of such a folder apart from the others. They are dragged as one, and among themselves one by one (`groups::cells`, `lines`, `drag`).
 - **Status pill:** arrow, pinned tray icons, music, weather, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
   gets less room on a narrow screen.
 - **Processor and memory** share an island, and **graphics card and its memory** have one.
@@ -23,6 +25,9 @@ README is still the original's, so where the two disagree, this page is right.
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
   (`Island::home`).
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
+- The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close, and both get a little stronger under the
+  pointer (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried and dropped: it should
+  not move.
 - **While something is open, a click anywhere else closes it** and does nothing more: on the desktop, on another window, on another screen, between the
   icons of a pill. An invisible window takes it (`win::guard`). Not for previews, the settings and the switcher, and not over a video in full screen on
   another screen.
@@ -46,6 +51,12 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 - In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
 - **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size while searching and with the month open. On a narrower
   screen Start gets fewer columns, and below that they are two panels again. *Settings → Bar → Start and notifications together* turns it off.
+- **A folder in Start** opens as a card over the page, out of its tile. A click beside it closes only the card. Its name is changed right there.
+- **Pins are dragged** with their picture on the pointer, and the others make room; those that change rows fade over instead of crossing the others. Held for a
+  moment over the middle of another one, both go into a folder; dropped beside the open card, an app is out of that folder.
+- **All apps** are in order: first the folders that installers made in the Start menu, with *Games* for everything from stores and *Windows tools* for what
+  comes with Windows, then the rest by first letters. A folder with one app is none. What only removes a program is left out; searching still finds it.
+  Names take two lines, because long ones that begin alike look the same in one.
 - **The phone** stands on the left of it: what Phone Link shows beside the Start of Windows. Phone Link writes that into a file, which is read when the panel
   opens, and never kept. A click opens only addresses of Phone Link and of the settings.
 - What opens runs like a drop: first to the sides, then up, and rounder on the way. Menus run out of the place that was clicked. Pills do not melt into each other:
@@ -84,9 +95,11 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 | What | Where |
 |---|---|
 | Folders of Start | `core/start.rs`, `platform/start.rs` |
+| All apps in order | `Shelf` and `list` in `core/start.rs`, `shelves` in `platform/apps.rs`; `probe dump` prints what comes out |
 | Rows and order of the tray | `core/tray.rs`; dragging in `shell/input.rs` (`drag_tray`) |
 | Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
 | Folders of the bar | `core/groups.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app` and `drop_app` in `shell/input.rs`; `What::AppFolder` |
+| An open folder of Start, and moving pins | `fold` and `fold_place` in `views/start.rs`, `Slot::Fold`; `PinDrag`, `Page::pins`, `drag_pin` and `drop_pin` in `shell/input.rs` |
 | Start and Home together | `views/hub.rs`, `merged` in `shell/app.rs`, the second list (`side`) in `shell/surface.rs` |
 | The phone | `core/phone.rs`, `platform/phone.rs`, `views/phone.rs` |
 | Running like a drop | `pour`, `drip`, `wobble` and `swell` in `motion`; `Glass::pour`; `drop_in` in `shell/surface.rs` |
@@ -103,6 +116,10 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 
 Good to know before changing any of it:
 
+- A spring that is told its target again starts over from a standstill. Under a moving pointer that happens hundreds of times a second, and things hang half way:
+  tell it only what is new. A test that moves the pointer once does not show this.
+- A picture that arrives repaints only the strip of a list that waits for it (`Body::pictures`). Painting the whole panel for each took 14 ms, and scrolling
+  through all apps stuttered. Pictures a little way out of sight are loaded ahead.
 - A panel and its pill are one surface. If `views::flows` says so, the page is painted in place and only uncovered, as with the tray.
 - An island holds on to its side of the screen (`set_anchor`), so what is at that end does not move when the width changes.
 - The saturation effect takes at most 2. More is refused, and the light along the edge is then left out without a word.
@@ -161,6 +178,5 @@ quick settings and the updater.
 
 - **Not everything from 0.6.0 has been tried live here:** full-screen games, input methods, WPA3, the volume gesture of a touchpad.
 - What becomes of the clear edge when the graphics driver is reset has not been tried.
-- Over HDR video the clear edge keeps the full brightness, but the frost further in stops at ordinary white, as Windows' own does.
 - The card of Phone Link is not documented. If its form changes, the phone is left out.
 - Going back from Arke to Explorer in the settings has not been tried live yet.

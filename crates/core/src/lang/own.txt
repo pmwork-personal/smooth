@@ -16,6 +16,7 @@ Find them with
 Folder
 Folders
 Folders open in Explorer again
+Games
 Folders: {}
 Graphics card
 In all of Windows, not only here
@@ -53,4 +54,5 @@ Ungroup
 Windows Explorer
 Windows does not let its “Do not disturb” be changed
 Windows does not tell what is pinned
+Windows tools
 Your phone next to Start, as Phone Link shows it there

@@ -167,6 +167,14 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// The coloured rim of a pill.
+struct Light {
+    all: ContainerVisual,
+    line: ContainerVisual,
+    halo: ContainerVisual,
+    warm: Cell<bool>,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -181,6 +189,8 @@ pub struct Glass {
     clear: ContainerVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    /// Light of its own along the edge.
+    glow: RefCell<Option<Light>>,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -198,6 +208,20 @@ pub struct Glass {
     edges: RefCell<Vec<ContainerVisual>>,
     /// Higher than this it is a panel; zero while there is no clear edge.
     high: Cell<f32>,
+}
+
+/// The coloured rim of a pill, and the glow it gives off. In units of the interface.
+mod rim {
+    /// How high the pill is, and how much room the glow needs on each side.
+    pub const HIGH: f32 = 46.0;
+    pub const ROOM: f32 = 12.0;
+    /// How strong the line is, from the top to the bottom: only the lowest third has a colour, and it comes in softly.
+    pub const LINE: [(f32, f32); 5] = [(0.0, 0.0), (0.64, 0.0), (0.76, 0.1), (0.89, 0.24), (1.0, 0.34)];
+    /// How far the glow reaches, as a deviation.
+    pub const GLOW: f32 = 2.6;
+    /// How much of the line and of the glow there is at rest. All of it is there under the pointer.
+    pub const REST: (f32, f32) = (0.7, 0.3);
+    pub const TIME: u64 = 320;
 }
 
 /// How strong the line around the glass is, from the top left to the bottom right.
@@ -277,6 +301,7 @@ impl Glass {
             clear,
             shadow,
             rim,
+            glow: RefCell::new(None),
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -476,6 +501,83 @@ impl Glass {
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    /// A soft rim of this colour along the lower part of the edge, which glows a little. It is there while the glass is a pill, and fades as
+    /// that becomes a panel.
+    pub fn glow(&self, color: Color, scale: f32) -> Result<()> {
+        let warm = self.glow.take().map(|old| {
+            let _ = self.root.Children().and_then(|k| k.Remove(&old.all));
+            old.warm.get()
+        });
+        let c = &self.gfx.compositor;
+        let room = (rim::ROOM * scale).ceil();
+        let size = self.expr(&HSTRING::from(format!("Vector2(g.w + {0}, g.h + {0})", room * 2.0)))?;
+        let part = || -> Result<ContainerVisual> {
+            let v = c.CreateContainerVisual()?;
+            v.StartAnimation(h!("Size"), &size)?;
+            Ok(v)
+        };
+        let all = part()?;
+        all.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {room}, g.py - g.h * g.ay - {room}, 0)")))?)?;
+        let way = c.CreateRoundedRectangleGeometry()?;
+        way.SetOffset(Vector2 { X: room + 0.5, Y: room + 0.5 })?;
+        way.StartAnimation(h!("Size"), &self.expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
+        way.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        let ink = c.CreateLinearGradientBrush()?;
+        ink.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        ink.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        for (at, v) in rim::LINE {
+            ink.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(color.alpha(v * color.a)))?)?;
+        }
+        let shape = c.CreateSpriteShapeWithGeometry(&way)?;
+        shape.SetStrokeThickness(scale.max(1.0))?;
+        shape.SetStrokeBrush(&ink)?;
+        let sharp = c.CreateShapeVisual()?;
+        sharp.StartAnimation(h!("Size"), &size)?;
+        sharp.SetBorderMode(CompositionBorderMode::Soft)?;
+        sharp.Shapes()?.Append(&shape)?;
+        // The glow is the line itself, blurred.
+        let picture = c.CreateVisualSurface()?;
+        picture.SetSourceVisual(&sharp)?;
+        picture.StartAnimation(h!("SourceSize"), &size)?;
+        let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("line"))?.cast()?;
+        let soft = c.CreateEffectFactory(&Effect::blur(source, rim::GLOW * scale))?.CreateBrush()?;
+        soft.SetSourceParameter(h!("line"), &top_left(c.CreateSurfaceBrushWithSurface(&picture)?)?)?;
+        let (line, halo) = (part()?, part()?);
+        line.Children()?.InsertAtTop(&sharp)?;
+        // Blurred, a thin line leaves little.
+        for _ in 0..3 {
+            let v = c.CreateSpriteVisual()?;
+            v.StartAnimation(h!("Size"), &size)?;
+            v.SetBrush(&soft)?;
+            halo.Children()?.InsertAtTop(&v)?;
+        }
+        let warm = warm.unwrap_or(false);
+        line.SetOpacity(if warm { 1.0 } else { rim::REST.0 })?;
+        halo.SetOpacity(if warm { 1.0 } else { rim::REST.1 })?;
+        all.Children()?.InsertAtTop(&halo)?;
+        all.Children()?.InsertAtTop(&line)?;
+        let (low, high) = (rim::HIGH * 1.1 * scale, HIGH * scale);
+        all.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp(({high} - g.h) / {}, 0, 1)", high - low)))?)?;
+        self.root.Children()?.InsertBelow(&all, &self.above)?;
+        self.glow.replace(Some(Light { all, line, halo, warm: Cell::new(warm) }));
+        Ok(())
+    }
+    /// The pointer is on it, so the rim glows more, or it has left. `still`: without a transition.
+    pub fn warm(&self, on: bool, still: bool) -> Result<()> {
+        let glow = self.glow.borrow();
+        let Some(l) = glow.as_ref().filter(|l| l.warm.replace(on) != on) else { return Ok(()) };
+        let c = &self.gfx.compositor;
+        let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.3, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
+        for (v, rest) in [(&l.line, rim::REST.0), (&l.halo, rim::REST.1)] {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, if on { 1.0 } else { rest }, &ease)?;
+            // It takes a little longer to go.
+            a.SetDuration(span(Duration::from_millis(if still { 1 } else { rim::TIME * if on { 1 } else { 2 } })))?;
+            v.StartAnimation(h!("Opacity"), &a)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

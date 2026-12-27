@@ -72,13 +72,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // The apps take what the others leave.
-    let n = st.row_on(ctx.monitor).len();
+    let row = st.row_on(ctx.monitor);
+    let n = row.len();
+    let lines = smooth_core::groups::lines(&row, &st.cfg.bar.app_folders).into_iter().filter(|l| *l).count() as f32 * bar::LINE;
     items.retain(|i| i.kind != Island::Apps || n > 0);
     // Not before there is something to say, and never without a card.
     items.retain(|i| i.kind != Island::Gpu || st.stats.gpu.is_some());
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others - lines);
         ctx.apps = fit_apps(n, bar::SLOT, 10.0, room);
         if n == 0 && room >= 0.0 || n > 0 && ctx.apps >= n.min(4) && room >= least {
             break;

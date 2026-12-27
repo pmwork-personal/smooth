@@ -16,6 +16,8 @@ use smooth_core::{rect, Rect};
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The room of a line between apps.
+pub const LINE: f32 = 9.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -661,7 +663,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     let row = st.row_on(ctx.monitor);
     let n = row.len().min(ctx.apps);
-    for cell in &row[..n] {
+    let lines = smooth_core::groups::lines(&row, &st.cfg.bar.app_folders);
+    for (cell, line) in row[..n].iter().zip(lines) {
+        if line {
+            f.add(LINE, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, ui.c.line.alpha((ui.c.line.a * 1.8).min(1.0))));
+        }
         let (id, tasks) = match cell {
             Cell::App(t) => {
                 app(f, st, t);

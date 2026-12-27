@@ -605,4 +605,6 @@ On all disks it knows = Na wszystkich dyskach, które zna
 Start and notifications together = Start i powiadomienia razem
 One panel for both, on screens with room for it = Jeden panel dla obu, na ekranach, na których się zmieści
 Phone Link = Łącze z telefonem
+Games = Gry
+Windows tools = Narzędzia systemu Windows
 Your phone next to Start, as Phone Link shows it there = Telefon obok menu Start, tak jak pokazuje go Łącze z telefonem

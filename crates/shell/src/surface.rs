@@ -11,7 +11,7 @@ use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Animated, Motion, Spring};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -61,7 +61,8 @@ pub enum Place {
 struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
-    strips: BTreeMap<i32, Layer>,
+    /// With the pictures that each of them still waits for.
+    strips: BTreeMap<i32, (Layer, HashSet<String>)>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -105,7 +106,7 @@ impl Body {
         self.strips.retain(|i, l| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);
             if !keep {
-                let _ = kids.Remove(&l.visual);
+                let _ = kids.Remove(&l.0.visual);
             }
             keep
         });
@@ -113,20 +114,13 @@ impl Body {
             if self.strips.contains_key(&i) && !again {
                 continue;
             }
-            let (y, h) = strip(i, self.total, k);
+            let y = strip(i, self.total, k).0;
             let fresh = !self.strips.contains_key(&i);
             if fresh {
-                self.strips.insert(i, cx.gfx.layer()?);
+                self.strips.insert(i, (cx.gfx.layer()?, HashSet::new()));
             }
-            let l = &self.strips[&i];
-            let (out, right) = (&mut self.out, self.right);
-            l.paint(self.area.w, h, k, |p| {
-                p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
-                    let mut ui = Ui::new(p, cx.st, cx.ctx);
-                    views::body(&mut ui, w, right);
-                    *out = ui.out;
-                })
-            })?;
+            self.strip(cx, w, i)?;
+            let l = &self.strips[&i].0;
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
@@ -166,6 +160,26 @@ impl Body {
             }
         }
         Ok(())
+    }
+    fn strip(&mut self, cx: &Cx, w: &What, i: i32) -> Result<()> {
+        let (y, h) = strip(i, self.total, cx.scale);
+        let Some((l, lacks)) = self.strips.get_mut(&i) else { return Ok(()) };
+        let (out, right, whole) = (&mut self.out, self.right, rect(0.0, -y, self.area.w, self.total));
+        cx.st.lacking.borrow_mut().clear();
+        l.paint(whole.w, h, cx.scale, |p| {
+            p.inner(whole, |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                views::body(&mut ui, w, right);
+                *out = ui.out;
+            })
+        })?;
+        *lacks = cx.st.lacking.take();
+        Ok(())
+    }
+    /// Paint only the strips whose pictures have arrived. All of them for each picture would take longer than a frame.
+    fn pictures(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        let some: Vec<i32> = self.strips.iter().filter(|(_, s)| cx.st.arrived(&s.1)).map(|s| *s.0).collect();
+        some.into_iter().try_for_each(|i| self.strip(cx, w, i))
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -265,10 +279,22 @@ struct Moving {
 
 /// One content of the glass. Another panel is a new page fading in; another list under the
 /// same chrome keeps this page and cross-fades only the list.
+/// While a pin is moved, all of them are pictures of their own, so that they can make room by gliding.
+struct Pins {
+    /// With where each is or is heading, in pixels. Told the same again, it would start over, and never arrive under a moving pointer.
+    tiles: HashMap<String, (Layer, Option<(f32, f32)>)>,
+    /// Whether the moved one is held.
+    held: bool,
+    /// Marks what the moved one lies on.
+    onto: Frame,
+}
+
 pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    /// The pictures that one still waits for.
+    lacks: HashSet<String>,
     size: Rect,
     body: Option<Body>,
     side: Option<Body>,
@@ -285,6 +311,8 @@ pub struct Page {
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
     turned: bool,
+    /// The pins of Start while one of them is moved.
+    pins: Option<Pins>,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -302,6 +330,7 @@ impl Page {
             root,
             above,
             chrome,
+            lacks: HashSet::new(),
             size: Rect::default(),
             body: None,
             side: None,
@@ -312,6 +341,7 @@ impl Page {
             ring: None,
             focus: None,
             caret: None,
+            pins: None,
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
@@ -373,11 +403,13 @@ impl Page {
             _ => None,
         };
         let mut out = Out::default();
+        cx.st.lacking.borrow_mut().clear();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        self.lacks = cx.st.lacking.take();
         let was = std::mem::replace(&mut self.out, out);
         let folds = match (turns, self.out.fold, before) {
             (Some(was), Some(now), Some(before)) => self.unfold(cx, before, was, now)?,
@@ -856,6 +888,81 @@ impl Page {
         Ok(())
     }
 
+    /// Bring the pins in line with `pin_drag`. `at`: where on the page the pointer holds the moved one; without it that one goes to its
+    /// place. `again`: the order is another one.
+    pub fn pins(&mut self, cx: &Cx, w: &What, at: Option<(f32, f32)>, again: bool) -> Result<()> {
+        let k = cx.scale;
+        let Some(b) = &mut self.body else { return Ok(()) };
+        let (kids, above) = (b.scroller.Children()?, self.above.Children()?);
+        let Some(d) = &cx.st.pin_drag else {
+            if let Some(p) = self.pins.take() {
+                b.paint(cx, w, true)?;
+                for (l, _) in p.tiles.values() {
+                    l.visual.Parent()?.Children()?.Remove(&l.visual)?;
+                }
+                kids.Remove(&p.onto.visual)?;
+            }
+            return Ok(());
+        };
+        let first = self.pins.is_none();
+        if first || again {
+            b.paint(cx, w, true)?;
+        }
+        if first {
+            let onto = Frame::new(cx.gfx, (b.area.w * k, b.total * k), 0.0, cx.st.pal.accent.alpha(0.3))?;
+            kids.InsertAtBottom(&onto.visual)?;
+            self.pins = Some(Pins { tiles: HashMap::new(), held: false, onto });
+        }
+        let Some(p) = &mut self.pins else { return Ok(()) };
+        let places: Vec<(&String, Rect)> = b.out.spots.iter().filter_map(|s| Some((s.drag.as_ref()?, s.r))).collect();
+        for (id, r) in &places {
+            let held = **id == d.id;
+            let fresh = !p.tiles.contains_key(*id);
+            if fresh {
+                let l = cx.gfx.layer()?;
+                l.paint(r.w, r.h, k, |p| views::start::alone(&mut Ui::new(p, cx.st, cx.ctx), id))?;
+                l.visual.SetCenterPoint(Vector3 { X: r.w * k / 2.0, Y: r.h * k / 2.0, Z: 0.0 })?;
+                // The held one can leave the list, so it is not cut off by it.
+                if held {
+                    above.InsertAtTop(&l.visual)?;
+                } else {
+                    kids.InsertAtTop(&l.visual)?;
+                }
+                p.tiles.insert(id.to_string(), (l, None));
+            }
+            let Some((l, to)) = p.tiles.get_mut(*id) else { continue };
+            let v: Visual = l.visual.cast()?;
+            if held && std::mem::replace(&mut p.held, at.is_some()) != at.is_some() {
+                scale(&v, None, if at.is_some() { 1.12 } else { 1.0 }, cx.motion.feedback(), Duration::ZERO)?;
+            }
+            if let Some((x, y)) = at.filter(|_| held) {
+                *to = None;
+                glide(&v, ((x - r.w / 2.0) * k).round(), ((y - r.h * 0.4) * k).round(), None)?;
+                continue;
+            }
+            let home = if held { r.offset(b.area.x, b.area.y - b.scroll) } else { *r };
+            let new = ((home.x * k).round(), (home.y * k).round());
+            let was = to.replace(new);
+            if was == Some(new) {
+                continue;
+            }
+            match was {
+                // To another row: across all the others it would be in their way.
+                Some(was) if (was.1 - new.1).abs() > 1.0 => {
+                    let side = if new.1 > was.1 { -1.0 } else { 1.0 };
+                    glide(&v, new.0 + (side * 22.0 * k).round(), new.1, None)?;
+                    glide(&v, new.0, new.1, cx.motion.panel())?;
+                    fade(&v, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                }
+                _ => glide(&v, new.0, new.1, cx.motion.panel().filter(|_| !fresh))?,
+            }
+        }
+        match d.onto.as_ref().and_then(|on| places.iter().find(|p| p.0 == on)) {
+            Some((_, r)) => p.onto.go(px(*r, k), 16.0 * k, None, cx.motion.content_in()),
+            None => p.onto.hide(cx.motion.content_out()),
+        }
+    }
+
     /// The same for one that can go anywhere. It lies over the others.
     pub fn carry_to(&self, key: &str, x: f32, y: f32, k: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
@@ -1142,11 +1249,11 @@ impl Surface {
     /// `anchor`: the point that stays while the glass grows.
     pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32)) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
-        if matches!(what, What::Menu(_)) {
+        if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
         // Only what lies over other things casts one.
-        if !matches!(what, What::Menu(_) | What::Tip(_) | What::Carried(_)) {
+        if !matches!(what, What::Menu(_) | What::StartFolder(_) | What::Tip(_) | What::Carried(_)) {
             glass.flat()?;
         }
         glass.style(style, &cx.st.pal)?;
@@ -1203,6 +1310,8 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
+        } else if !sized && !other && dirty & views::topics(what) == views::topic::ICONS && (what.has_start() || matches!(what, What::StartFolder(_))) && !cx.st.arrived(&self.page.lacks) {
+            [&mut self.page.body, &mut self.page.side].into_iter().flatten().try_for_each(|b| b.pictures(cx, what))?;
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, (false, false))?;
         }

@@ -95,7 +95,10 @@ impl App {
                     })
                 });
             }
-            Act::StartFolder(id) => self.start_folder(id),
+            Act::StartFolder(id) => {
+                self.st.folder_from = at.from;
+                self.start_folder(id)
+            }
             Act::StartCopy => {
                 jobs::start_pins(&self.link, self.st.apps.clone(), !self.run.hands_off);
             }
@@ -606,7 +609,7 @@ impl App {
     pub fn start_folder(&mut self, id: Option<String>) {
         // Its name is saved while it is still known whose it is.
         self.set_field(Some(Field::Search));
-        let name = id.as_ref().and_then(|id| start::folder(&self.st.cfg.bar.start_folders, id)).map(|f| f.name.clone());
+        let name = id.as_ref().and_then(|id| self.st.start_folder(id)).map(|f| f.name.clone());
         self.st.folder = id.filter(|_| name.is_some());
         self.st.drafts.insert(Field::Folder, TextBox::new(&name.unwrap_or_default()));
         self.dirty |= topic::VIEW | topic::APPS;

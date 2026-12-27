@@ -100,6 +100,15 @@ pub fn spill(pins: &mut Vec<String>, folders: &mut Vec<Folder>, id: &str) {
         None => pins.extend(f.apps),
     }
 }
+/// Put `what` next to `on` in the same list.
+pub fn move_to(list: &mut Vec<String>, what: &str, on: &str, after: bool) {
+    if what == on || !list.iter().any(|p| p == what) || !list.iter().any(|p| p == on) {
+        return;
+    }
+    list.retain(|p| p != what);
+    let at = list.iter().position(|p| p == on).map_or(list.len(), |i| i + after as usize);
+    list.insert(at, what.into());
+}
 /// `what` was dragged to a tile. Within one list it moves; onto an app both go into a new folder, onto a folder it goes in.
 /// Returns whether anything has changed.
 pub fn dropped(pins: &mut Vec<String>, folders: &mut Vec<Folder>, what: &str, on: &str, how: Drop, name: &str) -> bool {
@@ -227,6 +236,81 @@ pub fn adopt(pins: &mut Vec<String>, folders: &mut Vec<Folder>, new: Vec<String>
     tidy(pins, folders);
 }
 
+/// Where Start keeps an app that is not pinned.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shelf {
+    #[default]
+    Loose,
+    Games,
+    /// What comes with Windows for looking after it.
+    Tools,
+    /// The folder its installer made.
+    Folder(String),
+    /// Only found by searching: what removes a program is in the menu of that program.
+    Away,
+}
+/// These folders of the Start menu belong to Windows. That is what they are called on the disk, in every language.
+const TOOLS: [&str; 8] = ["Accessibility", "Accessories", "Administrative Tools", "Maintenance", "System Tools", "Windows PowerShell", "Windows System", "Windows Tools"];
+impl Shelf {
+    /// `folder`: the outermost one a shortcut is in, as it is called on the disk.
+    pub fn of(folder: &str) -> Shelf {
+        match folder {
+            // What starts with Windows is no group.
+            "" | "Startup" | "StartUp" => Shelf::Loose,
+            f if TOOLS.contains(&f) => Shelf::Tools,
+            f => Shelf::Folder(f.into()),
+        }
+    }
+}
+/// Does this only remove a program?
+pub fn removes(name: &str, target: &str, args: &str) -> bool {
+    let (name, target, args) = (name.to_lowercase(), target.to_lowercase(), args.to_lowercase());
+    let file = target.rsplit(['\\', '/']).next().unwrap_or("");
+    let stem = file.rsplit_once('.').map_or(file, |f| f.0);
+    name.split(' ').next() == Some("uninstall") || stem.starts_with("unins0") || matches!(stem, "uninst" | "uninstall") || stem == "msiexec" && args.contains("/x")
+}
+
+const SHELF: &str = "shelf:";
+/// All apps, put in order: folders first, and what is in none by its first letter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    pub folders: Vec<Folder>,
+    pub loose: Vec<(char, Vec<String>)>,
+}
+fn plain(name: &str) -> String {
+    name.chars().flat_map(|c| crate::search::fold(c).to_lowercase()).collect()
+}
+/// `apps`: id, name and place, sorted by name. `games` and `tools`: what those two folders are called.
+pub fn list<'a>(apps: impl Iterator<Item = (&'a str, &'a str, &'a Shelf)>, games: &str, tools: &str) -> Listed {
+    let apps: Vec<_> = apps.filter(|a| *a.2 != Shelf::Away).collect();
+    let mut shelves = std::collections::BTreeMap::<&Shelf, Vec<String>>::new();
+    for (id, _, shelf) in apps.iter().filter(|a| *a.2 != Shelf::Loose) {
+        shelves.entry(shelf).or_default().push(id.to_string());
+    }
+    // A folder with a single app only hides it.
+    shelves.retain(|_, v| v.len() > 1);
+    let mut out = Listed::default();
+    for (id, name, _) in apps.iter().filter(|a| !shelves.contains_key(a.2)) {
+        let first = plain(name).chars().next().filter(|c| c.is_alphabetic()).and_then(|c| c.to_uppercase().next()).unwrap_or('#');
+        match out.loose.iter_mut().find(|l| l.0 == first) {
+            Some(l) => l.1.push(id.to_string()),
+            None => out.loose.push((first, vec![id.to_string()])),
+        }
+    }
+    out.loose.sort_by_key(|l| (l.0 != '#', l.0));
+    for (shelf, apps) in shelves {
+        let name = match shelf {
+            Shelf::Games => games,
+            Shelf::Tools => tools,
+            Shelf::Folder(f) => f,
+            Shelf::Loose | Shelf::Away => continue,
+        };
+        out.folders.push(Folder { id: format!("{SHELF}{name}"), name: name.into(), apps });
+    }
+    out.folders.sort_by_key(|f| plain(&f.name));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +319,53 @@ mod tests {
     }
     fn start() -> (Vec<String>, Vec<Folder>) {
         (v("a folder:1 b c"), vec![Folder { id: "folder:1".into(), name: "Web".into(), apps: v("x y") }])
+    }
+    #[test]
+    fn a_pin_goes_next_to_another() {
+        let go = |what, on, after| {
+            let mut l = v("a b c d");
+            move_to(&mut l, what, on, after);
+            l.concat()
+        };
+        assert_eq!((go("a", "c", true), go("a", "c", false), go("d", "a", false), go("b", "a", true)), ("bcad".into(), "bacd".into(), "dabc".into(), "abcd".into()));
+        assert_eq!((go("a", "a", true), go("x", "a", true), go("a", "x", true)), ("abcd".into(), "abcd".into(), "abcd".into()));
+    }
+    #[test]
+    fn all_apps_are_in_order() {
+        let dir = |n: &str| Shelf::of(n);
+        let apps = [
+            ("4", "4K Video", dir("")),
+            ("kit", "Battery", dir("Native Instruments")),
+            ("calc", "Calculator", dir("")),
+            ("ch", "Čeština", dir("")),
+            ("cs", "Counter-Strike", Shelf::Games),
+            ("ev", "Event Viewer", dir("Administrative Tools")),
+            ("fm", "FM8", dir("Native Instruments")),
+            ("mag", "Magnifier", dir("Accessibility")),
+            ("ob", "OBS", dir("OBS Studio")),
+            ("po", "Portal", Shelf::Games),
+            ("un", "Uninstall OBS", Shelf::Away),
+        ];
+        let l = list(apps.iter().map(|a| (a.0, a.1, &a.2)), "Games", "Tools");
+        assert_eq!(l.folders.iter().map(|f| (f.name.as_str(), f.apps.join(" "))).collect::<Vec<_>>(), [("Games", "cs po".into()), ("Native Instruments", "kit fm".into()), ("Tools", "ev mag".into())]);
+        // One app in a folder is as good as none, and accents do not count.
+        assert_eq!(l.loose, [('#', v("4")), ('C', v("calc ch")), ('O', v("ob"))]);
+        assert!(l.folders.iter().all(|f| !is_folder(&f.id)));
+        assert_eq!(dir("Startup"), Shelf::Loose);
+    }
+    #[test]
+    fn what_only_removes_a_program() {
+        for (name, target, args) in [
+            ("Uninstall", "", ""),
+            ("Uninstall Node.js", r"C:\Windows\System32\msiexec.exe", "/x{1}"),
+            ("Node.js entfernen", r"C:\Windows\System32\msiexec.exe", "/X{1}"),
+            ("Installation Manager Uninstaller", r"C:\Programs\Manager\unins000.exe", ""),
+        ] {
+            assert!(removes(name, target, args), "{name}");
+        }
+        for (name, target) in [("Revo Uninstaller", r"C:\Revo\RevoUnin.exe"), ("Display Driver Uninstaller", r"C:\DDU\Display Driver Uninstaller.exe"), ("Notes", "")] {
+            assert!(!removes(name, target, ""), "{name}");
+        }
     }
     #[test]
     fn a_folder_takes_the_place_of_its_first_app() {

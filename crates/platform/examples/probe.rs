@@ -44,6 +44,21 @@ fn main() {
                 println!("pins: {:#?}", apps::taskbar_pins());
                 println!("recent: {}", apps::recent(8).len());
             }
+            "dump" => {
+                let mut v = apps::installed();
+                v.extend(apps::steam());
+                v.sort_by_key(|a| a.name.to_lowercase());
+                v.dedup_by(|a, b| a.id == b.id);
+                println!("{} apps, {:?}", v.len(), t.elapsed());
+                let l = smooth_core::start::list(v.iter().map(|a| (a.id.as_str(), a.name.as_str(), &a.shelf)), "Games", "Windows tools");
+                let name = |id: &String| v.iter().find(|a| a.id == *id).map_or("", |a| a.name.as_str());
+                for f in &l.folders {
+                    println!("[{}] {}: {}", f.name, f.apps.len(), f.apps.iter().map(name).collect::<Vec<_>>().join(" | "));
+                }
+                for (c, apps) in &l.loose {
+                    println!("{c} {}: {}", apps.len(), apps.iter().map(name).collect::<Vec<_>>().join(" | "));
+                }
+            }
             "start" => {
                 let mut v = apps::installed();
                 v.extend(apps::steam());

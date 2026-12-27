@@ -168,6 +168,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-apps" | "start-shelf" => {
+            use smooth_core::start::Shelf;
+            let names = "Battery 4,Calculator,Camera,Counter-Strike 2,Clock,Event Viewer,FM8,Developer PowerShell for VS 2022,Developer Command Prompt for VS 2022,Games Launcher,Kontakt 7,Portal 2,Task Manager,The Finals,Weather";
+            st.apps = names
+                .split(',')
+                .map(|n| {
+                    let shelf = match n {
+                        "Battery 4" | "FM8" | "Kontakt 7" => Shelf::of("Native Instruments"),
+                        "Counter-Strike 2" | "Portal 2" | "The Finals" => Shelf::Games,
+                        "Event Viewer" | "Task Manager" => Shelf::Tools,
+                        n if n.starts_with("Dev") => Shelf::of("Visual Studio 2022"),
+                        _ => Shelf::Loose,
+                    };
+                    os::apps::App { id: n.into(), name: n.into(), shelf, ..Default::default() }
+                })
+                .collect();
+            st.sort_apps();
+            st.cfg.bar.start_pins = Some(vec!["Clock".into(), "Weather".into()]);
+            st.cfg.search.recent = false;
+            st.folder = (name == "start-shelf").then(|| st.listed.folders.last().map(|f| f.id.clone())).flatten();
+            What::Start
+        }
         "start-folders" | "start-folder" | "menu-folders" => {
             let mut all = st.taskbar_pins.clone();
             all.extend(st.apps.iter().map(|a| a.id.clone()).filter(|a| !st.taskbar_pins.contains(a)).take(12));
@@ -630,6 +652,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app("Notes", "Notes", ""),
         app("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", "Settings", ""),
     ];
+    st.sort_apps();
     let notes = &mut st.apps[6];
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();

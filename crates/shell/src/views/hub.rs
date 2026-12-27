@@ -2,7 +2,7 @@
 use super::{home, phone, start};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 /// The line between two parts, and Start as wide as it is alone, or on a narrow screen as narrow as it may get.
 const LINE: f32 = 1.0;
@@ -24,6 +24,11 @@ pub fn fits(st: &State, ctx: Ctx) -> bool {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let (phone, start) = parts(st, ctx).unwrap_or((0.0, start::W));
     (phone + start + LINE + home::W, home::size(st, ctx).1.max(560.0).min(ctx.h - 24.0))
+}
+/// Where Start is in it.
+pub fn start_part(st: &State, ctx: Ctx, r: Rect) -> Rect {
+    let (phone, start) = parts(st, ctx).unwrap_or((0.0, r.w));
+    rect(r.x + phone, r.y, start, r.h)
 }
 pub fn draw(ui: &mut Ui) {
     let a = ui.p.area();

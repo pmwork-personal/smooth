@@ -7,12 +7,14 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::groups::Cell;
+use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
+use smooth_core::Rect;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
@@ -41,6 +43,8 @@ pub enum What {
     Widget(Island),
     /// A folder on the bar, open: the bar shows only the apps in it.
     AppFolder(String),
+    /// A folder of Start, over the page it is on.
+    StartFolder(String),
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -115,6 +119,22 @@ pub enum Tab {
     Todo,
     #[default]
     Notes,
+}
+
+/// A pin being moved in Start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PinDrag {
+    pub id: String,
+    /// Everything next to it, in the order it would have if it was let go now.
+    pub list: Vec<String>,
+    /// The folder it is in.
+    pub folder: Option<String>,
+    /// The one whose middle the pointer is over. After a moment there, it lies on that one.
+    pub rests: Option<String>,
+    /// What it lies on, to go into one folder with that.
+    pub onto: Option<String>,
+    /// Where the pointer is: the screen, and the point on it.
+    pub at: (usize, f32, f32),
 }
 
 /// A notification icon on its way to another place.
@@ -429,6 +449,8 @@ pub struct State {
     pub user: String,
 
     pub apps: Vec<os::apps::App>,
+    /// The same in the order in which Start shows them.
+    pub listed: smooth_core::start::Listed,
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
@@ -442,6 +464,10 @@ pub struct State {
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
+    /// Pictures that were not there yet when something was painted, since anyone looked.
+    pub lacking: RefCell<HashSet<String>>,
+    /// Where each app is in the list.
+    places: HashMap<String, usize>,
 
     /// "Do not disturb" of Windows; `None` where it does not say.
     pub hushed: Option<bool>,
@@ -476,6 +502,10 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    /// Something pinned in Start is on its way to another place there.
+    pub pin_drag: Option<PinDrag>,
+    /// The tile that the open folder of Start came out of.
+    pub folder_from: Rect,
     /// The app or folder on the bar that a dragged app lies on.
     pub onto: Option<String>,
     /// The open folder of Start.
@@ -540,6 +570,7 @@ impl State {
             now,
             user: String::new(),
             apps: vec![],
+            listed: Default::default(),
             wins: vec![],
             owner: Default::default(),
             names: Default::default(),
@@ -552,6 +583,8 @@ impl State {
             shortcuts: vec![],
             icons: Default::default(),
             wanted: Default::default(),
+            lacking: Default::default(),
+            places: Default::default(),
             track: None,
             hushed: None,
             music_until: None,
@@ -579,6 +612,8 @@ impl State {
             volume_until: None,
             tray: vec![],
             tray_drag: None,
+            pin_drag: None,
+            folder_from: Rect::default(),
             onto: None,
             folder: None,
             moving: None,
@@ -645,14 +680,23 @@ impl State {
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
-        let icons = self.icons.borrow();
-        match icons.get(key) {
-            Some(i) => i.clone(),
-            None => {
-                self.wanted.borrow_mut().insert(key.to_string());
-                None
-            }
+        let found = self.icons.borrow().get(key).cloned().flatten();
+        if found.is_none() {
+            self.lacking.borrow_mut().insert(key.to_string());
+            self.ask(key);
         }
+        found
+    }
+    /// Have a picture loaded, unless it is there or on its way.
+    pub fn ask(&self, key: &str) {
+        if !self.icons.borrow().contains_key(key) {
+            self.wanted.borrow_mut().insert(key.to_string());
+        }
+    }
+    /// Has any of these arrived?
+    pub fn arrived(&self, keys: &HashSet<String>) -> bool {
+        let icons = self.icons.borrow();
+        keys.iter().any(|k| icons.get(k).is_some_and(|i| i.is_some()))
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
@@ -668,7 +712,18 @@ impl State {
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
-        self.apps.iter().find(|a| a.id == id)
+        let found = self.places.get(id).and_then(|i| self.apps.get(*i)).filter(|a| a.id == id);
+        // With hundreds of apps on one page, looking through all of them for each takes too long.
+        found.or_else(|| if self.places.len() == self.apps.len() { None } else { self.apps.iter().find(|a| a.id == id) })
+    }
+    /// Put the apps in order again, after they or the language have changed.
+    pub fn sort_apps(&mut self) {
+        self.places = self.apps.iter().enumerate().map(|(i, a)| (a.id.clone(), i)).collect();
+        self.listed = smooth_core::start::list(self.apps.iter().map(|a| (a.id.as_str(), a.name.as_str(), &a.shelf)), tr("Games"), tr("Windows tools"));
+    }
+    /// A folder of Start: one of the user's, or one among all apps.
+    pub fn start_folder(&self, id: &str) -> Option<&smooth_core::start::Folder> {
+        smooth_core::start::folder(&self.cfg.bar.start_folders, id).or_else(|| smooth_core::start::folder(&self.listed.folders, id))
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)

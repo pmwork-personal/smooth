@@ -420,8 +420,13 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Draw an app or file picture, or its first letter until it arrives.
     pub fn picture(&self, i: &IconRef, r: Rect) {
-        // Out of sight there is no need to load anything either.
+        // Far out of sight there is no need to load anything either. A little way off, it is there before one gets to it.
         if !self.p.sees(r) {
+            if let IconRef::App(k) = i {
+                if self.p.soon(r, AHEAD) {
+                    self.st.ask(k);
+                }
+            }
             return;
         }
         match i {
@@ -454,6 +459,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+/// How far from what shows the pictures are loaded.
+const AHEAD: f32 = 1200.0;
 pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.fill(r, r.h * 0.26, c.track);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();

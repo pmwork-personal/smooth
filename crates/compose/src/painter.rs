@@ -230,6 +230,10 @@ impl<'a> Painter<'a> {
     pub fn sees(&self, a: Rect) -> bool {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
+    /// Whether it would show after scrolling by this much.
+    pub fn soon(&self, a: Rect, by: f32) -> bool {
+        a.y < self.seen.bottom() + by && a.bottom() > self.seen.y - by
+    }
     fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
     }

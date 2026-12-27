@@ -3,6 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
+use smooth_core::start::{self, Shelf};
 use smooth_core::tasks::Shortcut;
 use std::path::{Path, PathBuf};
 use windows::core::*;
@@ -28,6 +29,7 @@ pub struct App {
     /// The folder of a package or a game.
     pub place: String,
     pub remove: Remove,
+    pub shelf: Shelf,
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -80,7 +82,11 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
+                let args = get(&PKEY_Link_Arguments);
+                if start::removes(&a.name, &a.target, &args) {
+                    a.shelf = Shelf::Away;
+                }
+                out.push((a, !args.is_empty()));
             }
             Ok(out)
         }
@@ -103,7 +109,59 @@ pub fn installed() -> Vec<App> {
             _ => Remove::No,
         };
     }
+    let shelves = shelves();
+    for a in v.iter_mut().filter(|a| a.shelf == Shelf::Loose) {
+        if GAMES.iter().any(|g| a.id.starts_with(g) || a.target.starts_with(g)) {
+            a.shelf = Shelf::Games;
+            continue;
+        }
+        // Packages have no shortcut, only sometimes the name of one.
+        let file = || Path::new(&a.target).file_stem().and_then(|f| shelves.get(&f.to_string_lossy().to_lowercase()));
+        let Some(all) = shelves.get(&a.name.to_lowercase()).or_else(file).filter(|_| !a.id.contains('!')) else { continue };
+        // Of several shortcuts with one name, those to the same program count, and one outside of any folder before all.
+        let same: Vec<_> = if all.len() > 1 { all.iter().filter(|s| program(&s.0).eq_ignore_ascii_case(&a.target)).collect() } else { vec![] };
+        a.shelf = if same.is_empty() { all.iter().collect() } else { same }.iter().map(|s| s.1.clone()).min().unwrap_or_default();
+        if a.id == TOOLS {
+            a.shelf = Shelf::Tools;
+        }
+    }
     v
+}
+/// The folder of these tools, as an app.
+const TOOLS: &str = "Microsoft.Windows.AdministrativeTools";
+/// Shortcuts of stores to games.
+const GAMES: [&str; 4] = [STEAM, "com.epicgames.launcher://apps/", "uplay://launch/", "goggalaxy://openGameView/"];
+type Shelves = std::collections::HashMap<String, Vec<(PathBuf, Shelf)>>;
+/// Which folder of the Start menu each shortcut is in, by its name and that of its file.
+fn shelves() -> Shelves {
+    fn walk(dir: &Path, shelf: &Shelf, out: &mut Shelves) {
+        let renamed = dir.join("desktop.ini").exists();
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = f.path();
+            if f.file_type().is_ok_and(|t| t.is_dir()) {
+                let own = || Shelf::of(&f.file_name().to_string_lossy());
+                walk(&path, &if *shelf == Shelf::Loose { own() } else { shelf.clone() }, out);
+            } else if path.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                let file = path.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+                // Such a file gives some of them other names. Asking for every single one takes seconds.
+                let name = if renamed { item(&path.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(|n| take(n).to_lowercase()) } else { Ok(file.clone()) };
+                for name in std::collections::BTreeSet::from([name.unwrap_or_default(), file]) {
+                    out.entry(name).or_default().push((path.clone(), shelf.clone()));
+                }
+            }
+        }
+    }
+    let mut out = Default::default();
+    for id in [&FOLDERID_CommonPrograms, &FOLDERID_Programs] {
+        if let Ok(p) = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) } {
+            walk(Path::new(&take(p)), &Shelf::Loose, &mut out);
+        }
+    }
+    out
+}
+/// The program behind the file of a shortcut. Takes a while, so only where there is a doubt.
+fn program(file: &Path) -> String {
+    item(&file.to_string_lossy()).and_then(|i| i.cast::<IShellItem2>()).map(|i| prop(&i, &PKEY_Link_TargetParsingPath)).unwrap_or_default()
 }
 fn removable(full: String) -> Remove {
     // Windows says no to these, although they come from the Store.
@@ -204,7 +262,7 @@ pub fn steam() -> Vec<App> {
                 let remove = Remove::Steam(id.to_string());
                 let id = format!("{STEAM}{id}");
                 if !name.starts_with("Steamworks") && !out.iter().any(|a| a.id == id) {
-                    out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
+                    out.push(App { id, name: name.to_string(), place, remove, shelf: Shelf::Games, ..Default::default() });
                 }
             }
         }
