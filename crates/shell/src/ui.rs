@@ -167,6 +167,8 @@ pub struct Block {
     pub id: u8,
     pub r: Rect,
     pub look: u8,
+    /// It has round corners of its own.
+    pub boxed: bool,
 }
 
 /// Something that opens over the list above it, and closes again: the days of the month. All of it are heights on the page.

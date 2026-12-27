@@ -133,7 +133,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Windows Explorer", g::FOLDER, Act::WindowsExplorer),
-        ("Weather", g::SUN, Act::Quick(Lead::Weather)),
+        ("Weather", g::SUN, Act::Home(Front::Weather)),
     ];
     for (name, glyph, act) in commands {
         if name == "Weather" && st.weather.is_none() {

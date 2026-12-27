@@ -164,17 +164,6 @@ pub struct TrayDrag {
     pub rows: usize,
 }
 
-/// What quick settings were opened for. That is shown whole, and the others in short.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Lead {
-    /// The network and the sound.
-    #[default]
-    Rest,
-    /// The forecast, over the tiles.
-    Weather,
-    Media,
-}
-
 /// What Home was opened for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Front {
@@ -183,6 +172,8 @@ pub enum Front {
     Notes,
     /// The time: the whole month, over most of the list.
     Day,
+    /// The weather: its forecast, and a shorter list under it.
+    Weather,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -288,9 +279,6 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
-    /// Open quick settings for this, or show it whole in them.
-    Quick(Lead),
-    Show(Lead),
     /// Open Home, with this in front.
     Home(Front),
     /// Turn "Do not disturb" on or off.
@@ -298,6 +286,8 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    /// Open the forecast in the panel, or close it.
+    Sky,
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -553,7 +543,6 @@ pub struct State {
     // The interface itself.
     pub tab: Tab,
     pub front: Front,
-    pub lead: Lead,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -660,7 +649,6 @@ impl State {
             tab: Tab::Notes,
             day: Date::of(now),
             front: Front::Notes,
-            lead: Lead::Rest,
             month: false,
             drafts: Default::default(),
             field: None,
@@ -839,14 +827,9 @@ impl State {
     pub fn player(&self) -> bool {
         self.cfg.home.media && self.track.is_some()
     }
-    /// What quick settings show whole. Alone, the player has the room to itself.
-    pub fn leads(&self) -> Lead {
-        match self.lead {
-            Lead::Weather if self.weather.is_some() => Lead::Weather,
-            Lead::Media if self.player() => Lead::Media,
-            _ if self.weather.is_none() && self.player() => Lead::Media,
-            _ => Lead::Rest,
-        }
+    /// Is the forecast open in the panel?
+    pub fn sky(&self) -> bool {
+        self.weather.is_some() && self.front == Front::Weather
     }
     /// What the bar shows of it: a song that plays, or has just been paused.
     pub fn music(&self) -> Option<&os::media::Track> {

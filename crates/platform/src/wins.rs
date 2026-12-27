@@ -47,7 +47,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -571,6 +571,7 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_SHOW => {
+                crate::tray::appeared(h);
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),

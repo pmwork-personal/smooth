@@ -1,6 +1,6 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, Lead, State, What};
+use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Block, Ctx, Drawn, Fold, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
@@ -267,12 +267,15 @@ struct Folding {
     _before: Layer,
 }
 
-/// Quick settings on their way from one arrangement to another, out of pieces like the month.
+/// The panel with the forecast on its way open or closed, out of pieces like the month.
 struct Moving {
     group: ContainerVisual,
     /// From 0 to 1.
     at: Animated,
-    from: Lead,
+    /// Was it open?
+    from: bool,
+    /// The end of the longer list, while it goes under what comes up.
+    list: Option<ContainerVisual>,
     until: Instant,
     _before: Layer,
 }
@@ -300,7 +303,8 @@ pub struct Page {
     side: Option<Body>,
     folding: Option<Folding>,
     moving: Option<Moving>,
-    lead: Lead,
+    /// Is the forecast open?
+    sky: bool,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -343,7 +347,7 @@ impl Page {
             side: None,
             folding: None,
             moving: None,
-            lead: Lead::Rest,
+            sky: false,
             hover: None,
             ring: None,
             focus: None,
@@ -402,7 +406,10 @@ impl Page {
             }
         }
         // Opened or closed since: what it looked like is still needed.
-        let turns = self.out.fold.filter(|f| f.open != cx.st.month && !sized && !swap);
+        let sky = std::mem::replace(&mut self.sky, cx.st.sky());
+        let moves = sky != self.sky && !self.out.blocks.is_empty() && !sized && !swap;
+        // If the month opens or closes with the forecast, it goes along with that.
+        let turns = self.out.fold.filter(|f| f.open != cx.st.month && !sized && !swap && !moves);
         // The large panel loses its sides or gets them back: they fade where they were, while the glass closes over them.
         let tucks = sized && swap && *w == What::Hub;
         self.shift = if tucks { moved.0.round() } else { 0.0 };
@@ -430,8 +437,6 @@ impl Page {
             }
             kids.Remove(&old.visual)?;
         }
-        let lead = std::mem::replace(&mut self.lead, cx.st.leads());
-        let moves = lead != self.lead && !self.out.blocks.is_empty() && !sized && !swap;
         let before = match turns {
             _ if turns.is_some() || moves => {
                 let next = cx.gfx.layer()?;
@@ -451,20 +456,17 @@ impl Page {
         })?;
         self.lacks = cx.st.lacking.take();
         let was = std::mem::replace(&mut self.out, out);
-        let folds = match (turns, self.out.fold, before) {
-            (Some(was), Some(now), Some(before)) => self.unfold(cx, before, was, now)?,
-            (None, _, Some(before)) => {
-                self.rearrange(cx, before, lead, &was.blocks)?;
-                None
-            }
-            _ => None,
+        let (folds, slides) = match (turns, self.out.fold, before) {
+            (Some(was), Some(now), Some(before)) => (self.unfold(cx, before, was, now)?, None),
+            (None, _, Some(before)) => (None, self.rearrange(cx, before, sky, &was.blocks)?),
+            _ => (None, None),
         };
         self.parts(cx)?;
         self.sprites(cx, moved, glass_was)?;
         // The month opens over the list next to it.
         let two = self.out.side.is_some();
-        self.list(cx, w, false, swaps.0, moves, folds.filter(|_| !two))?;
-        self.list(cx, w, true, swaps.1, moves, folds)?;
+        self.list(cx, w, false, swaps.0, slides.filter(|_| !two), folds.filter(|_| !two))?;
+        self.list(cx, w, true, swaps.1, slides, folds)?;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
@@ -492,7 +494,7 @@ impl Page {
         }
     }
     /// Bring one of the lists in line with what the page has just asked for.
-    fn list(&mut self, cx: &Cx, w: &What, right: bool, swap: bool, moves: bool, folds: Option<(f32, Spring)>) -> Result<()> {
+    fn list(&mut self, cx: &Cx, w: &What, right: bool, swap: bool, slides: Option<(f32, Spring)>, folds: Option<(f32, Spring)>) -> Result<()> {
         let k = cx.scale;
         match if right { self.out.side } else { self.out.body } {
             Some((area, total)) => {
@@ -504,6 +506,31 @@ impl Page {
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         if let Some(old) = was {
                             self.retire(cx, old)?;
+                        }
+                    } else if let (Some(old), Some((from, spring))) = (&was, slides) {
+                        b.scroll = old.scroll.clamp(0.0, b.limit());
+                        let (a, z) = (px(old.area, k), px(area, k));
+                        // Both go the same way. The new one ends where it does now, and what the old one had more of goes under the edge that comes up.
+                        let run = |o: &CompositionObject, name: &HSTRING, a: f32, z: f32| go(o, name, Some(a + (z - a) * from), z, Some(spring), Duration::ZERO);
+                        let more = z.h - a.h;
+                        let clip = cx.gfx.compositor.CreateInsetClip()?;
+                        run(&clip.cast()?, h!("BottomInset"), more.max(0.0), 0.0)?;
+                        b.clip.SetClip(&clip)?;
+                        run(&b.clip.cast()?, h!("Offset.Y"), a.y, z.y)?;
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        let same = b.scroll == old.scroll;
+                        let old = was.unwrap();
+                        match &mut self.moving {
+                            Some(m) if more < 0.0 && same => {
+                                let clip = cx.gfx.compositor.CreateInsetClip()?;
+                                clip.SetTopInset(((area.h - 26.0) * k).round().max(0.0))?;
+                                run(&clip.cast()?, h!("BottomInset"), 0.0, -more)?;
+                                old.clip.SetClip(&clip)?;
+                                run(&old.clip.cast()?, h!("Offset.Y"), a.y, z.y)?;
+                                self.gone.push((self.root.clone(), old.clip.cast()?, m.until));
+                                m.list = Some(old.clip);
+                            }
+                            _ => self.drop_part(&old.clip),
                         }
                     } else if let Some(old) = was {
                         b.scroll = old.scroll.clamp(0.0, b.limit());
@@ -528,9 +555,6 @@ impl Page {
                             }
                             _ => self.drop_part(&old.clip),
                         }
-                    }
-                    if moves && !swap {
-                        fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), cx.motion.content_in())?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
@@ -636,6 +660,12 @@ impl Page {
     fn unfold(&mut self, cx: &Cx, before: Layer, was: Fold, now: Fold) -> Result<Option<(f32, Spring)>> {
         let to = if now.open { 0.0 } else { 1.0 };
         let mut at = Animated::new(1.0 - to);
+        if let Some(m) = self.moving.take() {
+            self.drop_part(&m.group);
+            if let Some(l) = &m.list {
+                self.drop_part(l);
+            }
+        }
         if let Some(f) = self.folding.take() {
             at = f.at;
             self.drop_part(&f.group);
@@ -707,19 +737,29 @@ impl Page {
         Ok(Some((from, spring)))
     }
 
-    /// Something else is shown whole: the parts slide to their places and grow or shrink on the way.
-    fn rearrange(&mut self, cx: &Cx, before: Layer, from: Lead, was: &[Block]) -> Result<()> {
+    /// The forecast opens or closes: the parts slide to their places and grow or shrink on the way. Returns where on that way it
+    /// starts, and the spring it is on.
+    fn rearrange(&mut self, cx: &Cx, before: Layer, from: bool, was: &[Block]) -> Result<Option<(f32, Spring)>> {
         let mut at = Animated::new(0.0);
         let time = Instant::now();
         if let Some(m) = self.moving.take() {
             self.drop_part(&m.group);
+            if let Some(l) = &m.list {
+                self.drop_part(l);
+            }
             // Back again before it got there.
-            if m.from == self.lead {
+            if m.from == self.sky {
                 at = Animated::new(1.0 - m.at.value(time));
             }
         }
+        if let Some(f) = self.folding.take() {
+            self.drop_part(&f.group);
+            if let Some(l) = &f.list {
+                self.drop_part(l);
+            }
+        }
         self.chrome.visual.SetIsVisible(true)?;
-        let Some(spring) = cx.motion.panel().map(|s| Spring::new(s.omega, 1.0)) else { return Ok(()) };
+        let Some(spring) = cx.motion.panel().map(|s| Spring::new(s.omega, 1.0)) else { return Ok(None) };
         let start = at.value(time);
         at.go(time, 1.0, Some(spring));
 
@@ -728,83 +768,47 @@ impl Page {
         let group = c.CreateContainerVisual()?;
         group.SetSize(Vector2 { X: w, Y: h })?;
         let kids = group.Children()?;
-        let now = &self.out.blocks;
-        let find = |l: &[Block], id: u8| l.iter().find(|b| b.id == id).copied();
         let run = |o: &CompositionObject, name: &HSTRING, a: f32, b: f32| go(o, name, Some(a + (b - a) * start), b, Some(spring), Duration::ZERO);
-        // A part of a picture, in its place there.
-        let piece = |l: &Layer, r: Rect| -> Result<SpriteVisual> {
-            let (v, clip) = (c.CreateSpriteVisual()?, c.CreateInsetClip()?);
-            v.SetSize(Vector2 { X: w, Y: h })?;
-            v.SetBrush(l.brush())?;
-            clip.SetTopInset(r.y)?;
-            clip.SetBottomInset(h - r.bottom())?;
-            v.SetClip(&clip)?;
-            Ok(v)
-        };
         let fading = cx.motion.content_in() * 2;
-        // What is only in one of the two goes with the volume, and under the foot.
-        let place = |l: &[Block], id: u8| find(l, id).map(|b| px(b.r, cx.scale));
-        let way = match (place(was, 6), place(now, 6)) {
-            (Some(a), Some(b)) => b.y - a.y,
-            _ => 0.0,
-        };
-        let foot = place(now, 4).map_or(h, |r| r.y);
-        for b in was.iter().chain(now.iter().filter(|b| find(was, b.id).is_none())) {
+        for b in &self.out.blocks {
+            let Some(a) = was.iter().find(|a| a.id == b.id) else { continue };
+            let (ra, rb) = (px(a.r, cx.scale), px(b.r, cx.scale));
             let holder = c.CreateContainerVisual()?;
             holder.SetSize(Vector2 { X: w, Y: h })?;
-            let (a, b) = (find(was, b.id), find(now, b.id));
-            if let (Some(a), Some(b)) = (a, b) {
-                let (ra, rb) = (px(a.r, cx.scale), px(b.r, cx.scale));
-                // The window it is seen through grows, and keeps its corners round.
-                let geo = c.CreateRoundedRectangleGeometry()?;
-                let round = if ra.h == rb.h { 0.0 } else { views::ROUND * cx.scale };
-                geo.SetCornerRadius(Vector2 { X: round, Y: round })?;
-                geo.SetOffset(Vector2 { X: rb.x, Y: 0.0 })?;
-                geo.SetSize(Vector2 { X: rb.w, Y: rb.h })?;
-                run(&geo.cast()?, h!("Size.Y"), ra.h, rb.h)?;
-                holder.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-                run(&holder.cast()?, h!("Offset.Y"), ra.y, rb.y)?;
-                let old = (&before, ra);
-                let new = (&self.chrome, rb);
-                let show = |(l, r): (&Layer, Rect)| -> Result<SpriteVisual> {
-                    let v = piece(l, r)?;
-                    v.SetOffset(Vector3 { X: 0.0, Y: -r.y, Z: 0.0 })?;
-                    holder.Children()?.InsertAtTop(&v)?;
-                    Ok(v)
-                };
-                if a.look == b.look {
-                    show(if ra.h > rb.h { old } else { new })?;
-                } else {
-                    fade(&show(old)?, Some(1.0 - start), 0.0, fading, Duration::ZERO)?;
-                    fade(&show(new)?, Some(start), 1.0, fading, Duration::ZERO)?;
-                }
-            } else {
-                let clip = c.CreateInsetClip()?;
-                clip.SetBottomInset(h - foot)?;
-                // The brightness is only seen in the gap that opens above the volume.
-                if a.or(b).is_some_and(|b| b.id == 5) {
-                    let above = |l: &[Block]| place(l, 2).map_or(0.0, |r| r.bottom());
-                    let below = |l: &[Block]| h - place(l, 6).map_or(h, |r| r.y);
-                    run(&clip.cast()?, h!("TopInset"), above(was), above(now))?;
-                    run(&clip.cast()?, h!("BottomInset"), below(was), below(now))?;
-                }
-                holder.SetClip(&clip)?;
-                let (l, r, from, to, seen) = match (a, b) {
-                    (Some(a), _) => (&before, px(a.r, cx.scale), 0.0, way, 0.0),
-                    (_, Some(b)) => (&self.chrome, px(b.r, cx.scale), -way, 0.0, 1.0),
-                    _ => continue,
-                };
-                let v = piece(l, r)?;
-                run(&v.cast()?, h!("Offset.Y"), from, to)?;
-                fade(&v, Some(1.0 - seen + (2.0 * seen - 1.0) * start), seen, fading, Duration::ZERO)?;
+            // The window it is seen through grows. A box keeps its corners round.
+            let geo = c.CreateRoundedRectangleGeometry()?;
+            let round = if ra.h == rb.h || !b.boxed { 0.0 } else { views::ROUND * cx.scale };
+            geo.SetCornerRadius(Vector2 { X: round, Y: round })?;
+            geo.SetOffset(Vector2 { X: rb.x, Y: 0.0 })?;
+            geo.SetSize(Vector2 { X: rb.w, Y: rb.h })?;
+            run(&geo.cast()?, h!("Size.Y"), ra.h, rb.h)?;
+            holder.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+            run(&holder.cast()?, h!("Offset.Y"), ra.y, rb.y)?;
+            // That part of a picture, at the top of the window.
+            let show = |l: &Layer, r: Rect| -> Result<SpriteVisual> {
+                let (v, clip) = (c.CreateSpriteVisual()?, c.CreateInsetClip()?);
+                v.SetSize(Vector2 { X: w, Y: h })?;
+                v.SetBrush(l.brush())?;
+                clip.SetTopInset(r.y)?;
+                clip.SetBottomInset(h - r.bottom())?;
+                v.SetClip(&clip)?;
+                v.SetOffset(Vector3 { X: 0.0, Y: -r.y, Z: 0.0 })?;
                 holder.Children()?.InsertAtTop(&v)?;
+                Ok(v)
+            };
+            if a.look == b.look {
+                show(if ra.h > rb.h { &before } else { &self.chrome }, if ra.h > rb.h { ra } else { rb })?;
+            } else {
+                fade(&show(&before, ra)?, Some(1.0 - start), 0.0, fading, Duration::ZERO)?;
+                fade(&show(&self.chrome, rb)?, Some(start), 1.0, fading, Duration::ZERO)?;
             }
             kids.InsertAtTop(&holder)?;
         }
         self.root.Children()?.InsertAbove(&group, &self.chrome.visual)?;
         self.chrome.visual.SetIsVisible(false)?;
-        self.moving = Some(Moving { group, at, from, until: time + Duration::from_secs_f32(spring.settle(0.0005) * 1.3), _before: before });
-        Ok(())
+        let until = time + Duration::from_secs_f32(spring.settle(0.0005) * 1.3);
+        self.moving = Some(Moving { group, at, from, list: None, until, _before: before });
+        Ok(Some((start, spring)))
     }
 
     /// Match the sprites on screen with the ones the view declared: move, change, add, remove. `glass`: how wide it still is.

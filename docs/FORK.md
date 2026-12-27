@@ -19,8 +19,9 @@ README is still the original's, so where the two disagree, this page is right.
   with a single app is none.
 - **What runs steps out of its folder** and stands next to it for as long as it runs. With one app left there is no folder, and that one stands there itself. Thin
   lines keep the apps of such a folder apart from the others. They are dragged as one, and among themselves one by one (`groups::cells`, `lines`, `drag`).
-- **Status pill:** arrow, pinned tray icons, music, weather, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
+- **Status pill:** arrow, pinned tray icons, music, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
   gets less room on a narrow screen.
+- **The weather is in the Start pill**, between the time and the bell, and under the time in the panel. There it is one line, and a click opens the forecast.
 - **Processor and memory** share an island, and **graphics card and its memory** have one.
 - The **apps** are as tall as the Start pill.
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
@@ -49,13 +50,12 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 |---|---|
 | Bell | A long list of notifications, one week of the calendar |
 | Time | The whole month over most of that list, and more of the day |
-| Weather | The forecast, over the brightness and the tiles. The player is one line |
-| Music | The whole player. The weather is one line |
-| Network and sound | The weather now, the player as one line, everything else |
+| Weather | The forecast under the time. The list slides down and is shorter, the calendar is one week |
+| Music, network and sound | Quick settings, with the player if there is something to play |
 | Win+N | The same as the bell |
 | Arrow | The tray icons that are not on the bar, in a small card above the arrow |
 
-- In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
+- In the whole player, the title leads to the program that plays. So does the cover.
 - **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size with the month open. While something is typed
   into the search, the sides fold away, and the middle stays where it is (`hub::tucked`). On a narrower
   screen Start gets fewer columns, and below that they are two panels again. *Settings → Bar → Start and notifications together* turns it off.
@@ -105,7 +105,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Files in Start** are found by Everything, Arke or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
 - **No tray icon is missed.** Some programs do not send theirs again when they are asked, or cannot be asked because they run as administrator. Smooth remembers
   them from one run to the next, and after signing in it finds the ones that Explorer has and it has not.
-- **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does.
+- **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does. It is kept clear
+  of the bar and of the card with the icons (`tray::stand`, `tray::appeared`), also where space is reserved for the bar.
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
@@ -135,7 +136,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | Volume next to the music | `volume` in `views/bar.rs`; `loud` and `speaks` in `shell/state.rs`; `Side::Sound` and `Side::Both` in `overlay.rs`; `aside` in `app.rs` |
 | When the bar of each screen hides | `Bar::hides`, `hide_on` and `hide_there` in `core/config.rs`; `hide_on` and `hide_change` in `shell/state.rs`; `hiding` in `views/settings.rs` |
 | Tray icons of each screen | `Tray`, `Bar::tray` and `arrange_tray` in `core/config.rs`; `tray_on`, `tray_change` and `tray_drag_on` in `shell/state.rs` |
-| What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
+| What a panel was opened for | `Front` in `shell/state.rs`, `shape` and `sky` in `views/home.rs`, `views/weather.rs`, `Page::rearrange` in `surface.rs` |
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
 | Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
 | Liquid glass and the drop | `compose/liquid.rs`, `compose/liquid.hlsl`; `flood`, `pane`, `drip` and `drop_over` in `shell/overlay.rs`; how it looks: `PILL`, `PANE`, `DROP`, `TINT` in `liquid.rs` |

@@ -323,9 +323,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
-        "weather" | "media" => {
-            st.lead = if name == "media" { Lead::Media } else { Lead::Weather };
-            What::Quick(Quick::Main)
+        "weather" | "hub-weather" => {
+            st.front = Front::Weather;
+            if name == "weather" {
+                What::Home
+            } else {
+                What::Hub
+            }
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-bar" => What::Menu(Menu::Bar),

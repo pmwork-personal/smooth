@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
@@ -714,9 +715,50 @@ fn send(i: &Icon, msg: u32, x: i32, y: i32) {
         let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
     }
 }
+/// Left, top, right, bottom.
+type Sides = (i32, i32, i32, i32);
+/// Where the bar is, with what is open beside it, and whose icon is pointed at there.
+static BESIDE: Mutex<(Sides, u32)> = Mutex::new(((0, 0, 0, 0), 0));
+
+/// A window has appeared. If it is what a program shows for its icon, and it lies on the bar or on the panel with the icons, it goes
+/// beside them. Programs only ask the taskbar where that is on a monitor without reserved space. On others they take the free
+/// part of the monitor, and know nothing of the panel.
+pub fn appeared(h: HWND) {
+    let (bar, pid) = *BESIDE.lock().unwrap();
+    if pid == 0 || crate::wins::pid(h) != pid {
+        return;
+    }
+    unsafe {
+        let (mut r, mut m) = (RECT::default(), MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() });
+        // Its menus know their place.
+        if GetAncestor(h, GA_ROOT) != h || crate::wins::class(h) == "#32768" || GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        let at = RECT { left: bar.0, top: bar.1, right: bar.2, bottom: bar.3 };
+        if !GetMonitorInfoW(MonitorFromRect(&at, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return;
+        }
+        if let Some(y) = beside((r.left, r.top, r.right, r.bottom), bar, (m.rcMonitor.top, m.rcMonitor.bottom)) {
+            let _ = SetWindowPos(h, None, r.left, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+/// How high a window has to be to keep clear of `bar`, on a monitor from `top` to `bottom`. `None`: it does, or there is no room.
+fn beside(w: Sides, bar: Sides, (top, bottom): (i32, i32)) -> Option<i32> {
+    if w.0 >= bar.2 || w.2 <= bar.0 || w.1 >= bar.3 || w.3 <= bar.1 {
+        return None;
+    }
+    let h = w.3 - w.1;
+    if bar.1 <= top {
+        Some(bar.3).filter(|y| y + h <= bottom)
+    } else {
+        Some(bar.1 - h).filter(|y| *y >= top)
+    }
+}
 /// Say where the bar is, as `left, top, right, bottom`. Programs ask the window of the taskbar, to put theirs beside it. It
 /// stays invisible.
-pub fn stand((l, t, r, b): (i32, i32, i32, i32)) {
+pub fn stand((l, t, r, b): Sides) {
+    BESIDE.lock().unwrap().0 = (l, t, r, b);
     let h = WINDOW.load(Relaxed);
     if h != 0 {
         unsafe {
@@ -731,11 +773,13 @@ pub fn point(i: &Icon, x: i32, y: i32) {
     }
     send(i, WM_MOUSEMOVE, x, y);
     if i.own_popup() {
+        BESIDE.lock().unwrap().1 = owner_pid(i);
         send(i, NIN_POPUPOPEN, x, y);
     }
 }
 /// It has left again.
 pub fn leave(i: &Icon, x: i32, y: i32) {
+    BESIDE.lock().unwrap().1 = 0;
     if i.own_popup() {
         send(i, NIN_POPUPCLOSE, x, y);
     }
@@ -908,6 +952,36 @@ mod tests {
         assert!(!go(wire(MODIFY, 7, named | NIF_SHOWTIP.0, "CPU")));
         assert!(!go(wire(MODIFY, 7, NIF_ICON.0, "")), "another picture says nothing about it");
         assert!(go(wire(MODIFY, 7, named, "CPU")));
+    }
+    /// The window of System Informer, on a monitor with space reserved for the bar: right above that, on the open panel.
+    #[test]
+    fn what_a_program_shows_keeps_clear_of_the_panel() {
+        // An upright monitor beside the first one, with the panel open from 1700 on.
+        let (bar, screen) = ((5120, 1700, 6560, 2028), (-532, 2028));
+        assert_eq!(beside((5900, 1573, 6300, 1973), bar, screen), Some(1300));
+        assert_eq!(beside((5900, 1300, 6300, 1700), bar, screen), None, "it does already");
+        assert_eq!(beside((4000, 1573, 4400, 1973), bar, screen), None, "on another monitor");
+        assert_eq!(beside((5900, -400, 6300, 1973), bar, screen), None, "too tall to go anywhere else");
+        // The bar at the top.
+        assert_eq!(beside((5900, -480, 6300, -80), (5120, -532, 6560, -200), screen), Some(-200));
+    }
+    /// With a real window, which is never shown.
+    #[test]
+    fn only_the_window_of_the_icon_that_is_pointed_at_is_moved() {
+        let w = unsafe { CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 100, 420, 200, 100, None, None, None, None) }.unwrap();
+        let top = || {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(w, &mut r) }.unwrap();
+            (r.left, r.top, r.bottom - r.top)
+        };
+        *BESIDE.lock().unwrap() = ((0, 480, 1000, 600), 0);
+        appeared(w);
+        assert_eq!(top(), (100, 420, 100), "nothing is pointed at");
+        BESIDE.lock().unwrap().1 = std::process::id();
+        appeared(w);
+        BESIDE.lock().unwrap().1 = 0;
+        assert_eq!(top(), (100, 380, 100));
+        let _ = unsafe { DestroyWindow(w) };
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]

@@ -1,5 +1,6 @@
 //! The pill's main panel: things kept, the day.
 use super::bar::greeting;
+use super::weather;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
@@ -35,14 +36,25 @@ fn weeks(st: &State) -> usize {
 }
 /// Is there room for the whole month, with something above and below it?
 pub fn month_fits(st: &State, ctx: Ctx) -> bool {
-    ctx.h >= 670.0 + below(st)
+    ctx.h >= 670.0 + below(st) + if st.weather.is_some() { weather::LINE + 10.0 } else { 0.0 }
+}
+/// How tall the weather is, with the space under it. Opened it leaves something of the list and of the day.
+fn sky(st: &State, ctx: Ctx) -> f32 {
+    let list = tab(st).is_some();
+    let room = if list { size(st, ctx).1 } else { ctx.h - 24.0 } - frame(st, weeks(st)) - 10.0;
+    let others = if list { TOP + 62.0 } else { 0.0 } + if st.cfg.home.calendar { EVENT } else { 0.0 };
+    match st.weather {
+        None => 0.0,
+        Some(_) if st.sky() => weather::opened(st, room - others) + 10.0,
+        Some(_) => weather::LINE + 10.0,
+    }
 }
 /// How tall the list is, and how many things of the day are shown under the calendar. The panel keeps its height: the
 /// month and the day open over the list.
 fn shape(st: &State, ctx: Ctx) -> (f32, usize) {
-    let (least, most) = if st.month { (TOP + 62.0, 8) } else { (LIST, 4) };
+    let (least, most) = if st.month { (TOP + 62.0, 8) } else { (if st.sky() { TOP + 62.0 } else { LIST }, 4) };
     let list = tab(st).is_some();
-    let room = if list { size(st, ctx).1 } else { ctx.h - 24.0 } - frame(st, weeks(st));
+    let room = if list { size(st, ctx).1 } else { ctx.h - 24.0 } - frame(st, weeks(st)) - sky(st, ctx);
     let mut events = if st.cfg.home.calendar { st.agenda(st.day).len().clamp(1, most) } else { 0 };
     while events > 1 && if list { least } else { 0.0 } + events as f32 * EVENT > room {
         events -= 1;
@@ -57,7 +69,7 @@ fn below(st: &State) -> f32 {
         0.0
     }
 }
-/// Everything but those two.
+/// Everything but those two and the weather.
 fn frame(st: &State, weeks: usize) -> f32 {
     let mut y = PAD + 50.0 + 12.0;
     if tab(st).is_some() {
@@ -71,10 +83,10 @@ fn frame(st: &State, weeks: usize) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = if tab(st).is_some() {
-        // Nine notifications over a week with nothing planned. The timer takes the place of one.
+        // Nine notifications over a week with nothing planned. The weather takes the place of one, and so does the timer.
         frame(st, 1) - below(st) + TOP + 9.0 * 62.0 + if st.cfg.home.calendar { EVENT } else { 0.0 }
     } else {
-        frame(st, weeks(st)) + shape(st, ctx).1 as f32 * EVENT
+        frame(st, weeks(st)) + sky(st, ctx) + shape(st, ctx).1 as f32 * EVENT
     };
     (W, h.min(ctx.h - 24.0))
 }
@@ -82,9 +94,13 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let h = &st.cfg.home;
-    let mut a = ui.p.area().inset(PAD, PAD);
+    let all = ui.p.area();
+    // What moves when the forecast opens. The parts are as wide as the panel, only the weather is a box.
+    let block = |ui: &mut Ui, id, top: f32, bottom: f32, look: bool| ui.out.blocks.push(Block { id, r: rect(0.0, top, all.w, bottom - top), look: look as u8, boxed: false });
+    let mut a = all.inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
+    block(ui, 0, 0.0, a.y, false);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     if let Some(r) = st.update.newer() {
@@ -101,7 +117,14 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
+    if st.weather.is_some() {
+        let mut r = a.cut_top(sky(st, ui.ctx));
+        r.cut_bottom(10.0);
+        ui.out.blocks.push(Block { id: 1, r, look: st.sky() as u8, boxed: true });
+        weather::draw(ui, r);
+    }
     if let Some(on) = tab(st) {
+        let top = a.y;
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
@@ -122,6 +145,7 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
+        let mut buttons = list.y;
         if on == Tab::Notes && !st.notes_denied {
             // Above the list, where it is in sight however many there are.
             let mut top = list.cut_top(30.0);
@@ -138,7 +162,10 @@ pub fn draw(ui: &mut Ui) {
                 button(ui, false, g::DELETE, tr("Clear all"), Kind::Normal, Act::NotesClear);
             }
             list.cut_top(6.0);
+            buttons = list.y;
         }
+        block(ui, 2, top, buttons, false);
+        block(ui, 3, buttons, a.y, st.sky());
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
@@ -156,11 +183,16 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
+    let foot = if h.timer { all.bottom() - PAD + 4.0 - TIMER } else { all.bottom() };
+    // What is planned stays where it is, under the month as under the week.
+    let days = if h.calendar { a.y + 34.0 + 22.0 + weeks(st) as f32 * 40.0 } else { foot };
+    block(ui, 4, a.y, days, st.month);
+    block(ui, 6, days, foot, false);
+    block(ui, 5, foot, all.bottom(), false);
     if h.calendar {
         calendar(ui, a);
     }
     if h.timer {
-        let all = ui.p.area();
         timer(ui, rect(a.x, all.bottom() - PAD + 4.0 - TIMER, a.w, TIMER));
     }
 }
@@ -195,6 +227,42 @@ fn the_month_opens_over_the_list() {
     let month = size(&st, on(1080.0)).1;
     st.month = false;
     assert!(size(&st, on(1080.0)).1 < month);
+}
+
+#[test]
+fn the_forecast_opens_over_the_list() {
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+    let mut st = State::new(Default::default(), look);
+    let on = |h| Ctx { apps: 0, monitor: 0, w: 1920.0, h };
+    let bare = size(&st, on(1300.0));
+    let day = st.day;
+    let days = (0..7).map(|n| (day.add(n), 10.0, 20.0, smooth_core::feeds::Sky::Clear)).collect();
+    st.weather = Some(smooth_core::feeds::Weather { temp: 17.0, feels: 15.0, wind: 14.0, humidity: 62.0, sky: smooth_core::feeds::Sky::Partly, day: true, hours: vec![], days });
+    assert_eq!(size(&st, on(1300.0)), bare, "the panel does not grow for it");
+    for h in [744.0, 800.0, 900.0, 1080.0, 1300.0] {
+        for busy in [false, true] {
+            st.own = (0..if busy { 12 } else { 0 }).map(|i| smooth_core::store::OwnEvent { title: "x".into(), start: day.at(60 * i) }).collect();
+            let all = [(Front::Notes, false), (Front::Weather, false), (Front::Day, true)].map(|(front, month)| {
+                if month && !month_fits(&st, on(h)) {
+                    return None;
+                }
+                (st.front, st.month) = (front, month);
+                let (list, events) = shape(&st, on(h));
+                let tall = size(&st, on(h));
+                assert!(list >= TOP + 62.0 && events >= 1, "{front:?} {busy} on {h}: {list}");
+                assert!((frame(&st, weeks(&st)) + sky(&st, on(h)) + list + events as f32 * EVENT - tall.1).abs() < 0.1, "{front:?} {busy} on {h}");
+                Some((tall, sky(&st, on(h))))
+            });
+            let (rest, open) = (all[0].unwrap(), all[1].unwrap());
+            assert!(rest.0 == open.0 && open.1 > rest.1 && all[2].is_none_or(|d| d == rest));
+        }
+    }
+    // All seven days, and three notifications under them. The timer takes the place of one here as well.
+    (st.front, st.month, st.own) = (Front::Weather, false, vec![]);
+    st.cfg.home.timer = false;
+    assert!(sky(&st, on(1300.0)) == weather::opened(&st, 2000.0) + 10.0 && shape(&st, on(1300.0)).0 >= LIST);
+    st.weather = None;
+    assert!(!st.sky() && sky(&st, on(1300.0)) == 0.0);
 }
 
 fn rows(st: &State, t: Tab) -> usize {

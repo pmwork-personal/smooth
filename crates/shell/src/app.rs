@@ -588,7 +588,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let player = self.panel() == Some(&What::Quick(Quick::Main)) && self.st.leads() == Lead::Media;
+        let player = self.panel() == Some(&What::Quick(Quick::Main)) && self.st.player();
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -1869,9 +1869,6 @@ impl App {
         }
         if fresh && what.has_home() {
             self.st.tab = Tab::Notes;
-        }
-        if fresh && what == What::Quick(Quick::Main) {
-            self.st.lead = Lead::Rest;
         }
         if fresh || was {
             self.prepare(&what);

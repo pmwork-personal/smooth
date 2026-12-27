@@ -403,7 +403,7 @@ fn music(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(8.0);
     let r = rect(from, 4.0, f.x - from, f.h - 8.0);
     if let Some(ui) = &mut f.ui {
-        let s = ui.spot(r, tr("Music"), 14.0, Act::Quick(Lead::Media));
+        let s = ui.spot(r, tr("Music"), 14.0, Act::Toggle(What::Quick(Quick::Main)));
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
     }
@@ -435,23 +435,6 @@ fn volume(f: &mut Flow, st: &State, ctx: Ctx) {
     f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, ui.c.line));
 }
 
-/// The weather, before the network.
-fn weather(f: &mut Flow, st: &State) {
-    let Some(w) = &st.weather else { return };
-    let (c, from) = (f.c, f.x);
-    f.gap(8.0);
-    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-    f.gap(5.0);
-    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-    f.gap(8.0);
-    let r = rect(from, 4.0, f.x - from, f.h - 8.0);
-    if let Some(ui) = &mut f.ui {
-        let s = ui.spot(r, tr("Weather"), 14.0, Act::Quick(Lead::Weather));
-        s.alt = Act::Open(What::Menu(Menu::Bar));
-        s.detail = degrees(st, w.temp);
-    }
-}
-
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
@@ -466,7 +449,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 volume(f, st, ctx);
             }
             f.gap(6.0);
-            weather(f, st);
             let from = f.x;
             f.gap(9.0);
             if !st.in_use.microphone.is_empty() {
@@ -788,7 +770,7 @@ fn start(f: &mut Flow, st: &State) {
         s.pic = Some(START.into());
     });
 }
-/// What the pill always shows: the button for Start, the time, and how many notifications there are.
+/// What the pill always shows: the button for Start, the time, the weather, and how many notifications there are.
 fn lead(f: &mut Flow, st: &State) {
     let (c, day) = (f.c, Date::of(st.now));
     start(f, st);
@@ -803,6 +785,20 @@ fn lead(f: &mut Flow, st: &State) {
         let s = ui.spot(r, tr("Home"), 14.0, Act::Home(Front::Day));
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
+    }
+    if let Some(w) = &st.weather {
+        let from = f.x;
+        f.gap(8.0);
+        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+        f.gap(5.0);
+        f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+        f.gap(8.0);
+        let r = rect(from, 5.0, f.x - from, f.h - 10.0);
+        if let Some(ui) = &mut f.ui {
+            let s = ui.spot(r, tr("Weather"), 14.0, Act::Home(Front::Weather));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
+            s.detail = degrees(st, w.temp);
+        }
     }
     if st.cfg.home.notifications {
         // The panel opens with them. Quiet while there are none.

@@ -10,6 +10,7 @@ pub mod settings;
 pub mod start;
 pub mod switcher;
 pub mod update;
+pub mod weather;
 pub mod welcome;
 pub mod widgets;
 
@@ -76,8 +77,8 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS,
-        What::Island(I::Status) => CLOCK | MEDIA | WEATHER | NET | SOUND | POWER | PRIVACY | TRAY | ICONS,
+        What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | WEATHER,
+        What::Island(I::Status) => CLOCK | MEDIA | NET | SOUND | POWER | PRIVACY | TRAY | ICONS,
         What::Island(I::Tray) => 0,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) | What::AppFolder(_) => APPS | ICONS,
@@ -88,15 +89,15 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | WEATHER,
         What::Start | What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
-        What::Hub => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | SEARCH | APPS,
+        What::Hub => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | SEARCH | APPS | WEATHER,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
-        What::Quick(_) => MEDIA | WEATHER | SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
+        What::Quick(_) => MEDIA | SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,

@@ -247,22 +247,6 @@ impl App {
                 }
                 self.dirty = topic::ALL;
             }
-            Act::Quick(lead) => {
-                let main = What::Quick(Quick::Main);
-                let open = !self.soft && self.panel() == Some(&main) && self.is_open(&main, at.monitor);
-                if open && self.st.leads() == lead {
-                    return self.close(true);
-                }
-                if !open {
-                    self.open(main, Some(at.monitor), self.st.cfg.bar.floating_panels.then_some(at.from));
-                }
-                self.st.lead = lead;
-                self.dirty |= topic::VIEW;
-            }
-            Act::Show(lead) => {
-                self.st.lead = lead;
-                self.dirty |= topic::VIEW;
-            }
             Act::Home(front) => {
                 let open = self.is_open(&What::Home, at.monitor) && !self.soft;
                 if open && self.st.front == front {
@@ -296,8 +280,14 @@ impl App {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
+            Act::Sky => {
+                (self.st.front, self.st.month) = (if self.st.sky() { Front::Notes } else { Front::Weather }, false);
+                self.dirty |= topic::VIEW;
+            }
             Act::Month => {
                 self.st.month ^= true;
+                // Only one of them is open.
+                self.st.front = if self.st.month { Front::Day } else { Front::Notes };
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -360,10 +350,6 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mixer => {
-                if self.st.leads() == Lead::Weather {
-                    // The forecast lies over it.
-                    (self.st.lead, self.st.mixer) = (Lead::Rest, false);
-                }
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
                 self.dirty |= topic::SOUND;

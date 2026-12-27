@@ -268,10 +268,9 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The pill begins with the button for Start, the time and the number of notifications, always. What it has to say comes after that, and with nothing to say it ends there.
-- What is playing is in the status island, between the tray icons and the network and sound, and so is the weather. The panel they open shows whole what was
-  clicked, the forecast or the player, and the rest in short (`Lead`). It keeps its height: the forecast lies over the brightness and the tiles. Music that is
-  paused leaves the bar after 20 seconds.
+- The pill begins with the button for Start, the time, the weather and the number of notifications, always. What it has to say comes after that, and with nothing to say it ends there.
+- What is playing is in the status island, between the tray icons and the network and sound. The panel of the pill shows whole what was clicked, the forecast,
+  the month or the list, and the rest in short (`Front`). It keeps its height: what opens takes the room from the list. Music that is paused leaves the bar after 20 seconds.
 - The islands are in three rows: from the left end of the bar, in the middle of the screen, and up to the right end (`Zone`). One that is dragged goes
   to the nearest, and an outline shows its place there. A pill that comes out alone takes the middle itself, and slides to its place in the row
   if the rest of the bar follows.

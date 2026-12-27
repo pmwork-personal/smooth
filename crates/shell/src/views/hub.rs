@@ -49,6 +49,8 @@ pub fn draw(ui: &mut Ui) {
     }
     ui.part(rect(left, 0.0, start, a.h), false, start::draw);
     line(ui, left + start + LINE);
+    // This side stays as it is, whatever moves in Home.
+    ui.out.blocks.push(Block { id: 9, r: rect(0.0, 0.0, left + start + LINE, a.h), look: 0, boxed: false });
     ui.part(rect(left + start + LINE, 0.0, home::W, a.h), true, home::draw);
 }
 
