@@ -8,7 +8,9 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
+use smooth_core::groups::Cell;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::tasks::Task;
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -597,57 +599,116 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The button of an app, with its picture and a dot for its windows.
+fn app(f: &mut Flow, st: &State, t: &Task) {
+    let icon = st.cfg.bar.icon_size;
+    f.add(SLOT, |ui, r| {
+        let name = st.app_name(&t.id);
+        lies_here(ui, r, &t.id);
+        let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+        let s = ui.spot(r.center(38.0, 38.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+        s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+        s.tip = Some(name);
+        s.drag = Some(t.id.clone());
+        s.pic = s.drag.clone();
+        let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+        ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw: picture_of(ui, &t.id), magnify: true, holds: vec![] });
+        dot(ui, r, &t.id, std::slice::from_ref(t));
+    });
+}
+fn picture_of(ui: &Ui, id: &str) -> Drawn {
+    let key = ui.st.cfg.bar.icons.get(id).map_or(id, |k| k.as_str());
+    match ui.st.icon(key) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(ui.st.app_name(id)),
+    }
+}
+/// Letting go of the dragged app here puts it into this folder, or makes one.
+fn lies_here(ui: &mut Ui, r: Rect, id: &str) {
+    if ui.st.onto.as_deref() == Some(id) {
+        ui.p.fill(r.center(42.0, 42.0), 13.0, ui.c.accent.alpha(0.3));
+        ui.p.stroke(r.center(42.0, 42.0), 13.0, 1.5, ui.c.accent);
+    }
+}
+fn dot(ui: &mut Ui, r: Rect, id: &str, tasks: &[Task]) {
+    let (st, c) = (ui.st, ui.c);
+    let n: usize = tasks.iter().map(|t| t.windows.len()).sum();
+    if n == 0 {
+        return;
+    }
+    let on = tasks.iter().any(|t| t.windows.contains(&st.active));
+    let w = if on {
+        16.0
+    } else if n > 1 {
+        9.0
+    } else {
+        4.0
+    };
+    let col = if tasks.iter().any(|t| st.alert(t)) {
+        c.warn
+    } else if on {
+        c.accent
+    } else {
+        c.faint
+    };
+    ui.out.sprites.push(Sprite { key: format!("dot:{id}"), r: rect(r.cx() - w / 2.0, r.bottom() - 7.0, w, 3.4), draw: Drawn::Dot(col), magnify: false, holds: vec![] });
+}
+pub fn folder_name(st: &State, id: &str, monitor: isize) -> String {
+    st.in_folder(id, monitor).iter().map(|t| st.app_name(&t.id)).collect::<Vec<_>>().join(", ")
+}
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    let tasks = st.tasks_on(ctx.monitor);
-    let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
-            let name = st.app_name(&t.id);
-            let on = t.windows.contains(&st.active);
-            let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 38.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
-            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
-            s.drag = Some(t.id.clone());
-            s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 7.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+    let row = st.row_on(ctx.monitor);
+    let n = row.len().min(ctx.apps);
+    for cell in &row[..n] {
+        let (id, tasks) = match cell {
+            Cell::App(t) => {
+                app(f, st, t);
+                continue;
             }
+            Cell::Folder(id, tasks) => (id, tasks),
+        };
+        f.add(SLOT, |ui, r| {
+            let name = folder_name(st, id, ctx.monitor);
+            lies_here(ui, r, id);
+            let s = ui.spot(r.center(38.0, 38.0), &format!("{}: {name}", tr("Folder")), 11.0, Act::AppFolder(id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::AppFolder(id.clone())));
+            s.tip = Some(name);
+            s.drag = Some(id.clone());
+            s.pic = s.drag.clone();
+            let size = st.cfg.bar.icon_size + 4.0;
+            let draw = Drawn::Folder(tasks.iter().take(4).map(|t| picture_of(ui, &t.id)).collect());
+            let holds = tasks.iter().map(|t| t.id.clone()).collect();
+            ui.out.sprites.push(Sprite { key: id.clone(), r: rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - 1.0, size, size), draw, magnify: true, holds });
+            dot(ui, r, id, tasks);
         });
     }
-    if n < tasks.len() {
+    if n < row.len() {
         f.add(SLOT, |ui, r| {
-            let alert = tasks[n..].iter().any(|t| st.alert(t));
+            let alert = row[n..].iter().flat_map(|c| c.tasks()).any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
     f.gap(5.0);
+}
+/// The bar while a folder is open: nothing but what is in it.
+fn inside(f: &mut Flow, st: &State, ctx: Ctx, id: &str) {
+    f.gap(5.0);
+    for t in st.in_folder(id, ctx.monitor) {
+        app(f, st, &t);
+    }
+    f.gap(5.0);
+}
+pub fn folder_size(st: &State, sh: &Shared, ctx: Ctx, id: &str) -> (f32, f32) {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, open: false };
+    inside(&mut f, st, ctx, id);
+    (f.x.ceil(), PILL_H)
+}
+pub fn folder(ui: &mut Ui, id: &str) {
+    let (st, ctx, c, h, sh) = (ui.st, ui.ctx, ui.c, ui.p.area().h, ui.p.shared());
+    inside(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, open: false }, st, ctx, id);
 }
 
 /// What an agent is up to.
@@ -693,7 +754,7 @@ fn start(f: &mut Flow, st: &State) {
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
         // The glass that magnifies lies over the apps only.
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: false });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: false, holds: vec![] });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
@@ -735,6 +796,12 @@ fn lead(f: &mut Flow, st: &State) {
         }
     }
     f.gap(6.0);
+    let (x, h) = (f.x, f.h);
+    if let Some(ui) = f.ui.as_mut().filter(|ui| super::hub::fits(st, ui.ctx)) {
+        // They open the same panel, so they are one button. Which part was meant only decides what the panel begins with.
+        let whole = rect(4.0, 4.0, x - 8.0, h - 8.0);
+        ui.out.spots.iter_mut().filter(|s| s.r.right() <= x).for_each(|s| (s.lit, s.glow) = (Some(whole), Some(whole.h / 2.0)));
+    }
 }
 /// How wide that is. What the pill has to say comes after it.
 pub fn lead_width(st: &State, sh: &Shared) -> f32 {

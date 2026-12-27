@@ -25,9 +25,11 @@ const ENABLE_3D: u32 = 0x400_0000;
 /// The part of the scene that is needed, as one picture for all the glass there. Drawing it once for every piece took too long.
 #[derive(Clone)]
 pub struct Picture {
-    pub brush: CompositionSurfaceBrush,
-    /// The same, a little blurred: between clear glass and frost.
-    pub soft: CompositionVisualSurface,
+    /// Blurred a little: glass is never quite clear, not even at its edge.
+    /// That of the bar is bent already, for all of its glass at once: stretching a blurred picture has it blurred again for every piece.
+    pub light: CompositionSurfaceBrush,
+    /// Blurred more, for what lies between that and the frost. The bar has none: it is too low for it, and has the most pieces of glass.
+    pub soft: Option<CompositionVisualSurface>,
     /// `x`, `y`, `w` and `h` of that part, in pixels of our window.
     pub place: CompositionPropertySet,
 }
@@ -47,10 +49,19 @@ pub struct Behind {
 struct View {
     surface: CompositionVisualSurface,
     picture: Picture,
-    /// What the blurred one is made of.
-    softer: ContainerVisual,
-    blurred: SpriteVisual,
+    /// What they are made from.
+    sharp: CompositionSurfaceBrush,
+    blurred: Vec<Blurred>,
+    /// How much the sharp one is stretched upright, about the middle of the bar.
+    bend: f32,
     part: Option<(Part, Instant)>,
+    middle: f32,
+}
+/// A blurred copy of it.
+struct Blurred {
+    surface: CompositionVisualSurface,
+    scene: ContainerVisual,
+    sprite: SpriteVisual,
 }
 struct Seen {
     source: isize,
@@ -62,24 +73,24 @@ struct Seen {
 }
 
 impl Behind {
-    /// `blur`: how much the soft picture is blurred. `None` where Windows does not have what it takes.
-    pub fn new(gfx: &Rc<Gfx>, win: isize, size: (f32, f32), blur: f32) -> Option<Behind> {
+    /// `bar` and `panel`: how much their pictures are blurred. `bend`: how much that of the bar is stretched. `None` where Windows does not have what it takes.
+    pub fn new(gfx: &Rc<Gfx>, win: isize, size: (f32, f32), bar: f32, bend: f32, panel: (f32, f32)) -> Option<Behind> {
         shared()?;
         let scene = gfx.compositor.CreateContainerVisual().ok()?;
         scene.SetSize(Vector2 { X: size.0, Y: size.1 }).ok()?;
         let hidden = gfx.compositor.CreateContainerVisual().ok()?;
         hidden.SetClip(&gfx.compositor.CreateInsetClip().ok()?).ok()?;
         hidden.Children().ok()?.InsertAtTop(&scene).ok()?;
-        let views = [View::new(gfx, &scene, blur).ok()?, View::new(gfx, &scene, blur).ok()?];
+        let views = [View::new(gfx, &scene, &[bar], bend).ok()?, View::new(gfx, &scene, &[panel.0, panel.1], 1.0).ok()?];
         Some(Behind { win: HWND(win as _), older: gfx.older.clone()?, scene, views, hidden, shown: vec![] })
     }
     /// Of the bar, and of the open panel.
     pub fn pictures(&self) -> [Picture; 2] {
         [self.views[0].picture.clone(), self.views[1].picture.clone()]
     }
-    /// The part of the window (`left, top, right, bottom`) where there is glass of the bar, or of a panel.
-    pub fn frame(&mut self, panel: bool, part: Part) -> Result<()> {
-        self.views[panel as usize].frame(part)
+    /// The part of the window (`left, top, right, bottom`) where there is glass of the bar, or of a panel, and the height the middle of it is at.
+    pub fn frame(&mut self, panel: bool, part: Part, middle: f32) -> Result<()> {
+        self.views[panel as usize].frame(part, middle)
     }
     /// Exactly these windows, the lowest first.
     pub fn show(&mut self, list: &[Place]) {
@@ -165,47 +176,59 @@ impl Behind {
         }
     }
 }
-impl View {
-    fn new(gfx: &Rc<Gfx>, scene: &ContainerVisual, blur: f32) -> Result<View> {
-        let c = &gfx.compositor;
-        let surface = c.CreateVisualSurface()?;
-        surface.SetSourceVisual(scene)?;
-        let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
-        brush.SetStretch(CompositionStretch::None)?;
-        brush.SetHorizontalAlignmentRatio(0.0)?;
-        brush.SetVerticalAlignmentRatio(0.0)?;
+/// As large as it is, from the top left corner.
+pub(crate) fn top_left(b: CompositionSurfaceBrush) -> Result<CompositionSurfaceBrush> {
+    b.SetStretch(CompositionStretch::None)?;
+    b.SetHorizontalAlignmentRatio(0.0)?;
+    b.SetVerticalAlignmentRatio(0.0)?;
+    Ok(b)
+}
+impl Blurred {
+    fn new(c: &Compositor, sharp: &CompositionSurfaceBrush, blur: f32) -> Result<Blurred> {
         let src: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("sharp"))?.cast()?;
         let b = c.CreateEffectFactory(&Effect::blur(src, blur))?.CreateBrush()?;
-        b.SetSourceParameter(h!("sharp"), &brush)?;
-        let blurred = c.CreateSpriteVisual()?;
-        blurred.SetBrush(&b)?;
+        b.SetSourceParameter(h!("sharp"), sharp)?;
+        let sprite = c.CreateSpriteVisual()?;
+        sprite.SetBrush(&b)?;
         // Windows keeps a surface brighter than white only if it finds something as bright in there, and it does not look into effects. Then
         // the picture of an HDR video burns out to plain white. One pixel of the sharp picture under the blurred one is enough to find it.
         let hint = c.CreateSpriteVisual()?;
         hint.SetSize(Vector2 { X: 1.0, Y: 1.0 })?;
-        hint.SetBrush(&brush)?;
-        let softer = c.CreateContainerVisual()?;
-        softer.Children()?.InsertAtTop(&hint)?;
-        softer.Children()?.InsertAtTop(&blurred)?;
-        let soft = c.CreateVisualSurface()?;
-        soft.SetSourceVisual(&softer)?;
+        hint.SetBrush(sharp)?;
+        let scene = c.CreateContainerVisual()?;
+        scene.Children()?.InsertAtTop(&hint)?;
+        scene.Children()?.InsertAtTop(&sprite)?;
+        let surface = c.CreateVisualSurface()?;
+        surface.SetSourceVisual(&scene)?;
+        Ok(Blurred { surface, scene, sprite })
+    }
+}
+impl View {
+    fn new(gfx: &Rc<Gfx>, scene: &ContainerVisual, blurs: &[f32], bend: f32) -> Result<View> {
+        let c = &gfx.compositor;
+        let surface = c.CreateVisualSurface()?;
+        surface.SetSourceVisual(scene)?;
+        let sharp = top_left(c.CreateSurfaceBrushWithSurface(&surface)?)?;
+        let blurred = blurs.iter().map(|b| Blurred::new(c, &sharp, *b)).collect::<Result<Vec<_>>>()?;
+        let (light, soft) = (top_left(c.CreateSurfaceBrushWithSurface(&blurred[0].surface)?)?, blurred.get(1).map(|b| b.surface.clone()));
         let place = c.CreatePropertySet()?;
         for n in [h!("x"), h!("y"), h!("w"), h!("h")] {
             place.InsertScalar(n, 0.0)?;
         }
-        Ok(View { surface, picture: Picture { brush, soft, place }, softer, blurred, part: None })
+        Ok(View { surface, picture: Picture { light, soft, place }, sharp, blurred, bend, part: None, middle: 0.0 })
     }
     /// It grows at once, and shrinks after a while.
-    fn frame(&mut self, part: Part) -> Result<()> {
+    fn frame(&mut self, part: Part, middle: f32) -> Result<()> {
         let now = Instant::now();
+        let moved = std::mem::replace(&mut self.middle, middle) != middle;
         let part = match &mut self.part {
-            Some((old, at)) if *old == part => {
+            Some((old, at)) if *old == part && !moved => {
                 *at = now;
                 return Ok(());
             }
             Some((old, at)) if now.duration_since(*at) < SHRINKS => {
                 let both = (old.0.min(part.0), old.1.min(part.1), old.2.max(part.2), old.3.max(part.3));
-                if both == *old {
+                if both == *old && !moved {
                     return Ok(());
                 }
                 both
@@ -216,9 +239,16 @@ impl View {
         let (x, y, w, h) = (part.0 as f32, part.1 as f32, (part.2 - part.0) as f32, (part.3 - part.1) as f32);
         self.surface.SetSourceOffset(Vector2 { X: x, Y: y })?;
         self.surface.SetSourceSize(Vector2 { X: w, Y: h })?;
-        self.softer.SetSize(Vector2 { X: w, Y: h })?;
-        self.blurred.SetSize(Vector2 { X: w, Y: h })?;
-        self.picture.soft.SetSourceSize(Vector2 { X: w, Y: h })?;
+        let size = Vector2 { X: w, Y: h };
+        if self.bend != 1.0 {
+            self.sharp.SetScale(Vector2 { X: 1.0, Y: self.bend })?;
+            self.sharp.SetOffset(Vector2 { X: 0.0, Y: (middle - y) * (1.0 - self.bend) })?;
+        }
+        for b in &self.blurred {
+            b.scene.SetSize(size)?;
+            b.sprite.SetSize(size)?;
+            b.surface.SetSourceSize(size)?;
+        }
         for (n, v) in [(h!("x"), x), (h!("y"), y), (h!("w"), w), (h!("h"), h)] {
             self.picture.place.InsertScalar(n, v)?;
         }

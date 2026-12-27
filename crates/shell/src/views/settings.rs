@@ -260,6 +260,10 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.toggle(tr("Start and notifications together"), tr("One panel for both, on screens with room for it"), cfg.bar.together, |c| c.bar.together ^= true);
+            if cfg.bar.together && st.phone.is_some() {
+                l.toggle(tr("Phone Link"), tr("Your phone next to Start, as Phone Link shows it there"), cfg.bar.phone, |c| c.bar.phone ^= true);
+            }
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the screen edge to bring it back"),

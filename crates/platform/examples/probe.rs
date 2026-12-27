@@ -173,6 +173,23 @@ fn main() {
                     println!("{area:?}: {n} windows, {:?} each", t.elapsed() / 50);
                 }
             }
+            // Only how much is in it, never what.
+            "phone" => {
+                let card = smooth_platform::phone::card();
+                println!("card: {:?} bytes", card.as_ref().map(|c| c.len()));
+                if let Some(p) = card.and_then(|c| smooth_core::phone::parse(&c)) {
+                    let sizes: Vec<_> = p.images.iter().map(|b| smooth_platform::image::decode(b, 128).map(|i| (i.w, i.h)).ok()).collect();
+                    println!(
+                        "name {} battery {} signs {} device {} links {} recent {} pictures {sizes:?}",
+                        !p.name.is_empty(),
+                        !p.battery.is_empty(),
+                        p.signs.len(),
+                        p.device.is_some(),
+                        p.links.len(),
+                        p.recent.len()
+                    );
+                }
+            }
             // Only how many, never which.
             "finders" => {
                 for q in ["readme", "smooth", "ext:pdf", "design notes", "zzqqxx"] {

@@ -2,7 +2,9 @@
 pub mod bar;
 pub mod clips;
 pub mod home;
+pub mod hub;
 pub mod menu;
+pub mod phone;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -50,13 +52,14 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
-        What::Start => tr("Start").into(),
+        What::Start | What::Hub => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Windows(id) => st.app_name(id),
+        What::AppFolder(id) => bar::folder_name(st, id, st.monitor),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
@@ -76,7 +79,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | MEDIA | WEATHER | NET | SOUND | POWER | PRIVACY | TRAY | ICONS,
         What::Island(I::Tray) => 0,
         What::Island(I::ShowDesktop) => 0,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps) | What::Widget(I::Apps) | What::AppFolder(_) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
@@ -86,6 +89,7 @@ pub fn topics(w: &What) -> u32 {
         What::Widget(_) => VIEW,
         What::Home => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Hub => TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | SEARCH | APPS,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -105,6 +109,14 @@ pub fn topics(w: &What) -> u32 {
 pub struct Key {
     shell: String,
     content: String,
+    /// The second list, where there are two.
+    side: String,
+}
+impl Key {
+    /// Which of the lists are others in `now`.
+    pub fn lists(&self, now: &Key) -> (bool, bool) {
+        (self.content != now.content, self.side != now.side)
+    }
 }
 
 /// How much of a surface a change replaces.
@@ -121,7 +133,7 @@ pub enum Change {
 pub fn change(old: &Key, new: &Key) -> Change {
     if old.shell != new.shell {
         Change::Page
-    } else if old.content != new.content {
+    } else if old.lists(new) != (false, false) {
         Change::Content
     } else {
         Change::InPlace
@@ -141,8 +153,12 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         // The panel is the bar with more on it: only that is uncovered.
         What::Island(I::Status) | What::Quick(Quick::Icons) => (format!("status{}", st.music().map_or("", |t| t.title.as_str())), String::new()),
+        // An open folder is the bar with less on it, and its pictures come out of the folder.
+        What::Island(I::Apps) | What::AppFolder(_) => ("apps".into(), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        // Nothing of the one half may flicker when the other changes, so even the results only take the place of the list.
+        What::Hub => ("hub".into(), format!("{}{:?}", st.draft(Field::Search).is_empty(), st.folder)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.folder)),
@@ -150,15 +166,18 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    Key { shell, content }
+    let side = if *w == What::Hub { format!("{:?}", st.tab) } else { String::new() };
+    Key { shell, content, side }
 }
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
+        What::AppFolder(id) => bar::folder_size(st, sh, ctx, id),
         What::Home => home::size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::Hub => hub::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -177,8 +196,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    use smooth_core::config::Island::Status;
+    use smooth_core::config::Island::{Apps, Status};
     match (a, b) {
+        (What::Island(Apps), What::AppFolder(_)) | (What::AppFolder(_), What::Island(Apps)) => true,
         (What::Tip(a), What::Tip(b)) => swatch(a).is_some() && swatch(b).is_some(),
         (What::Island(Status), What::Quick(Quick::Icons)) | (What::Quick(Quick::Icons), What::Island(Status)) => true,
         _ => false,
@@ -195,7 +215,7 @@ pub use quick::{icon_columns, icon_grid, on_the_bar, ROUND};
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) | What::AppFolder(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -207,8 +227,10 @@ pub fn radius(w: &What, h: f32) -> f32 {
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
+        What::AppFolder(id) => bar::folder(ui, id),
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
+        What::Hub => hub::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -230,9 +252,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-/// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
-pub fn body(ui: &mut Ui, w: &What) {
+/// The scrolled part, if `draw` declared one. The area is as wide as the window onto it. `right`: the second one.
+pub fn body(ui: &mut Ui, w: &What, right: bool) {
     match w {
+        What::Hub if right => home::body(ui),
+        What::Hub => start::body(ui),
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
@@ -264,5 +288,13 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+        // Each half of the large panel keeps still while the other changes.
+        let hub = key(&st, &What::Hub);
+        st.tab = Tab::Notes;
+        let notes = key(&st, &What::Hub);
+        assert_eq!((change(&hub, &notes), hub.lists(&notes)), (Change::Content, (false, true)));
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
+        let found = key(&st, &What::Hub);
+        assert_eq!((change(&notes, &found), notes.lists(&found)), (Change::Content, (true, false)));
     }
 }

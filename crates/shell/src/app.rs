@@ -371,6 +371,9 @@ impl App {
         a.arrived();
         if !a.run.trial && !a.run.hands_off {
             jobs::mend_folders(&a.link);
+            if a.st.cfg.bar.phone {
+                jobs::phone(&a.link);
+            }
         }
         if a.st.cfg.bar.start_read {
             a.welcome();
@@ -1172,6 +1175,7 @@ impl App {
                         if start {
                             c.bar.arrange(&[], |pins, folders| smooth_core::start::remove(pins, folders, &id));
                         }
+                        smooth_core::groups::leave(&mut c.bar.app_folders, &id);
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
@@ -1191,6 +1195,11 @@ impl App {
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
+            }
+            Msg::Phone(seen) => {
+                let made = |v: Vec<Option<os::image::Pixels>>| v.into_iter().map(|p| p.map(|p| Bitmap::new(p.w, p.h, p.bgra))).collect();
+                st.phone = seen.map(|(p, v)| (p, made(v)));
+                self.dirty |= topic::VIEW;
             }
             Msg::Recent(v) => {
                 st.recent = v;
@@ -1486,7 +1495,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !self.panel().is_some_and(What::has_start) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1508,7 +1517,12 @@ impl App {
         for f in &mut folders {
             f.apps = mend(&f.apps);
         }
-        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.start_folders) = (bar, start, folders));
+        let mut groups = st.cfg.bar.app_folders.clone();
+        for f in &mut groups {
+            f.apps = mend(&f.apps);
+        }
+        smooth_core::groups::tidy(&mut groups);
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.start_folders, c.bar.app_folders) = (bar, start, folders, groups));
     }
 
     /// Read the list of windows and match them with apps.
@@ -1749,11 +1763,17 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
+        let fresh_start = what == What::Start && !self.is_open(&what, monitor);
+        let what = self.merged(what, monitor);
+        if what == What::Hub && fresh_start {
+            // Opened for Start: the other half as it is at rest.
+            (self.st.front, self.st.month) = (Front::Notes, false);
+        }
         let island = match &what {
             What::Widget(Island::Memory) => Island::Cpu,
             What::Widget(i) => *i,
             What::Quick(_) => Island::Status,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::AppFolder(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
@@ -1769,7 +1789,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        if self.game && matches!(what, What::Start | What::Switcher) {
+        if self.game && matches!(what, What::Start | What::Hub | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
@@ -1785,7 +1805,7 @@ impl App {
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        if fresh && what == What::Home {
+        if fresh && what.has_home() {
             self.st.tab = Tab::Notes;
         }
         if fresh && what == What::Quick(Quick::Main) {
@@ -1825,8 +1845,15 @@ impl App {
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        if w.has_home() {
+            self.st.day = self.st.today();
+            self.st.now = util::local_now();
+        }
         match w {
-            What::Start => {
+            What::Start | What::Hub => {
+                if *w == What::Hub && self.st.cfg.bar.phone {
+                    jobs::phone(&self.link);
+                }
                 self.start_folder(None);
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -1837,10 +1864,6 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Home => {
-                self.st.day = self.st.today();
-                self.st.now = util::local_now();
-            }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
@@ -1941,8 +1964,18 @@ impl App {
             }
         }
     }
+    /// Start and Home are one panel on a screen with room for both.
+    pub fn merged(&self, w: What, monitor: isize) -> What {
+        let both = matches!(w, What::Start | What::Home) && self.screen(monitor).is_some_and(|s| crate::views::hub::fits(&self.st, s.ctx));
+        if both {
+            What::Hub
+        } else {
+            w
+        }
+    }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
+        let w = &self.merged(w.clone(), monitor);
         self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(a), What::Quick(b)) if (*a == Quick::Icons) == (*b == Quick::Icons))))
     }
 
@@ -2325,6 +2358,9 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        if matches!(self.panel(), Some(What::AppFolder(id)) if smooth_core::start::folder(&now.bar.app_folders, id).is_none()) {
+            self.close(false);
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();

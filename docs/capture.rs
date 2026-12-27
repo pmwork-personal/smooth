@@ -25,7 +25,7 @@ fn capture(gfx: &Rc<Gfx>, st: &mut State, scale: f32, dir: &str) -> Result<()> {
     let motion = smooth_motion::Motion::default();
     let (w, h) = views::size(st, &gfx.shared, ctx, &main);
     println!("size {w} {h}");
-    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.0)?;
+    let style = GlassStyle::new(gfx, Backdrop::Solid, scale, 0.0, None)?;
     let r = rect(0.0, 0.0, w, h);
     let size = windows_numerics::Vector2 { X: w * scale, Y: h * scale };
     let stage = gfx.compositor.CreateContainerVisual()?;

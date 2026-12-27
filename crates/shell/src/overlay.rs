@@ -46,7 +46,8 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    if st.cfg.bar.floating_panels {
+    // An open folder is the bar itself, not something next to it.
+    if st.cfg.bar.floating_panels && !matches!(w, What::AppFolder(_)) {
         None
     } else {
         panel_owner(w)
@@ -56,8 +57,9 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Start | What::Hub | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
+        What::AppFolder(_) => Some(Island::Apps),
         _ => None,
     }
 }
@@ -210,7 +212,14 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let glow = st.pal.accent;
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), glow.alpha(0.55))?;
-        let behind = Behind::new(gfx, show, (m.w as f32, m.h as f32), smooth_compose::glass::SOFTNESS * scale);
+        let behind = Behind::new(
+            gfx,
+            show,
+            (m.w as f32, m.h as f32),
+            smooth_compose::glass::BAR_HAZE * scale,
+            smooth_compose::glass::BAR_BEND,
+            (smooth_compose::glass::HAZE.0 * scale, smooth_compose::glass::HAZE.1 * scale),
+        );
         if let Some(b) = &behind {
             root.Children()?.InsertAtBottom(&b.hidden)?;
         }
@@ -372,12 +381,14 @@ impl Overlay {
         let resting = |s: &&Surface| matches!(s.what, What::Island(_));
         let bar = around(shown().filter(resting).map(|s| s.rect).reduce(both));
         let panel = around(shown().filter(|s| !resting(s)).chain(self.pop.iter()).map(|s| s.rect).reduce(both));
+        // All islands have their middle at one height, except for a pill that has grown for a message.
+        let line = shown().filter(resting).map(|s| s.rect).find(|r| r.h <= views::bar::PILL_H).map(|r| r.cy() * self.scale);
         let Some(behind) = &mut self.behind else { return vec![] };
         let mut list: Vec<smooth_platform::behind::Place> = vec![];
         if on {
             for (part, high) in [(bar, false), (panel, true)] {
                 let Some((l, t, r, b)) = part else { continue };
-                let _ = behind.frame(high, (l, t, r, b));
+                let _ = behind.frame(high, (l, t, r, b), line.unwrap_or((t + b) as f32 / 2.0));
                 // What is only under one of them goes in as well, where it belongs in the order.
                 let there = smooth_platform::behind::list((l + m.x, t + m.y, r + m.x, b + m.y));
                 list = smooth_platform::behind::merged(list, there);
@@ -467,6 +478,10 @@ impl Overlay {
         let unseen = std::mem::take(&mut self.unseen);
 
         let mut old = std::mem::take(&mut self.bar);
+        // Opening a folder closes the row of apps around it. Everything beside a changing island goes along with it, or it would run into that.
+        let folder = |w: &What| matches!(w, What::AppFolder(_));
+        let row = panel.as_ref().is_some_and(|p| folder(&p.what)) || old.iter().any(|b| folder(&b.1.what));
+        let along = if row { motion.wobble() } else { motion.pour().map(|p| p.0) };
         for (i, r) in &places {
             let what = panel.as_ref().map(|p| &p.what).filter(|_| grown.is_some_and(|(owner, _)| owner == *i)).cloned().unwrap_or(What::Island(*i));
             match old.iter().position(|b| b.0 == *i) {
@@ -478,9 +493,12 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        _ if row => along,
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
-                        _ => motion.panel(),
+                        Some(_) => along,
+                        None => motion.panel(),
                     };
+                    s.pours = opens && !row;
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         // Panels lie above the other islands.
@@ -490,7 +508,7 @@ impl Overlay {
                         }
                     }
                     if *i == Island::Pill {
-                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what.has_start()))?;
                     }
                     self.bar.push((*i, s));
                 }
@@ -544,12 +562,20 @@ impl Overlay {
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
+                (None, Some(p)) if matches!(p.what, What::Menu(_)) => {
+                    // It runs out of the place that was clicked, or out of the side next to that.
+                    let r = rect_of(&p);
+                    let at = (p.from.x.clamp(r.x, r.right()), p.from.y.clamp(r.y, r.bottom()));
+                    let s = Surface::new(&cx, &self.style, size, &p.what, r, ((at.0 - r.x) / r.w.max(1.0), (at.1 - r.y) / r.h.max(1.0)))?;
+                    self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                    s.drop_in(&cx, at)?;
+                    *slot = Some(s);
+                }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
                     let s = Surface::new(&cx, &self.style, size, &p.what, r, anchor)?;
                     self.panels.Children()?.InsertAtTop(&s.glass.root)?;
                     let at = match &p.what {
-                        What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
@@ -1143,7 +1169,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
-            for what in [What::Start, What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Start, What::Home, What::Hub, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
@@ -1152,7 +1178,7 @@ mod tests {
     }
     #[test]
     fn an_open_panel_keeps_clicks_on_the_bar() {
-        for what in [What::Start, What::Home, What::Quick(Quick::Main), What::Quick(Quick::Icons), What::Widget(Island::Cpu)] {
+        for what in [What::Start, What::Home, What::Hub, What::AppFolder("folder:1".into()), What::Quick(Quick::Main), What::Quick(Quick::Icons), What::Widget(Island::Cpu)] {
             assert!(holds_the_bar(&what), "{what:?}");
         }
         // At rest, and while only pointing at things, what is behind stays within reach.

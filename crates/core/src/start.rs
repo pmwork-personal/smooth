@@ -50,7 +50,7 @@ pub fn tidy(pins: &mut Vec<String>, folders: &mut Vec<Folder>) {
         }
     }
 }
-fn free(folders: &[Folder]) -> String {
+pub(crate) fn free(folders: &[Folder]) -> String {
     (1..).map(|n| format!("{MARK}{n}")).find(|id| folder(folders, id).is_none()).unwrap_or_default()
 }
 

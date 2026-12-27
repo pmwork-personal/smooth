@@ -75,12 +75,12 @@ fn pace(gfx: &Rc<Gfx>, st: &mut State, scale: f32) -> Result<()> {
         let c = |r, g, b| C { A: 255, R: r, G: g, B: b };
         let lines = fill(one, 5120.0, 2160.0, c(20, 90, 230), c(250, 110, 20), c(255, 255, 255), 44.0)?;
         let _more = fill(two, 300.0 * scale, 400.0 * scale, c(20, 170, 90), c(200, 220, 40), c(10, 40, 20), 30.0)?;
-        let mut behind = Behind::new(gfx, me.0 as isize, (pw, ph), smooth_compose::glass::SOFTNESS * scale);
+        let mut behind = Behind::new(gfx, me.0 as isize, (pw, ph), smooth_compose::glass::BAR_HAZE * scale, smooth_compose::glass::BAR_BEND, (smooth_compose::glass::HAZE.0 * scale, smooth_compose::glass::HAZE.1 * scale));
         let place = |dx: i32| [(one.0 as isize, (0, ph as i32 - 2160, 5120, ph as i32)), (two.0 as isize, (dx, (330.0 * scale) as i32, dx + (300.0 * scale) as i32, (730.0 * scale) as i32))];
         if let Some(b) = &mut behind {
             b.show(&place(200));
-            let _ = b.frame(false, (0, ph as i32 - 150, pw as i32, ph as i32));
-            let _ = b.frame(true, (0, 0, 100, 100));
+            let _ = b.frame(false, (0, ph as i32 - 150, pw as i32, ph as i32), 667.0 * scale);
+            let _ = b.frame(true, (0, 0, 100, 100), 0.0);
         }
         let style = GlassStyle::new(gfx, Backdrop::Live, scale, 0.0, behind.as_ref().map(|b| b.pictures()))?;
         let stage = gfx.compositor.CreateContainerVisual()?;
@@ -180,7 +180,7 @@ fn pace(gfx: &Rc<Gfx>, st: &mut State, scale: f32) -> Result<()> {
                 s.update(&cx, what, at(st, what), views::topic::ALL, motion.panel())?;
                 if let Some(b) = behind.as_mut().filter(|_| *what == big) {
                     let r = at(st, what);
-                    let _ = b.frame(true, (((r.x * scale) as i32 - 40).max(0), ((r.y * scale) as i32 - 40).max(0), pw as i32, ph as i32));
+                    let _ = b.frame(true, (((r.x * scale) as i32 - 40).max(0), ((r.y * scale) as i32 - 40).max(0), pw as i32, ph as i32), 0.0);
                 }
                 v.push(watch(&mut s, 600));
                 watch(&mut s, 300);

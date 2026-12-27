@@ -7,8 +7,12 @@ use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 const PAD: f32 = 18.0;
-const COLS: usize = 6;
+pub const W: f32 = 640.0;
 const TILE: f32 = 92.0;
+/// How many tiles fit next to each other.
+fn columns(w: f32) -> usize {
+    ((w / TILE) as usize).clamp(3, 6)
+}
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -68,12 +72,12 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
+    let pins = pinned(st).len().div_ceil(columns(W - PAD * 2.0)).clamp(1, 3) as f32;
     let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
     let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    (W, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -94,11 +98,12 @@ pub fn draw(ui: &mut Ui) {
         ui.field(head.center(head.w, 36.0), Field::Folder, tr("Name of the folder"), None, 14.0);
         a.cut_top(8.0);
     }
+    let cols = columns(a.w);
     let all = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
+        + pinned(st).len().div_ceil(cols).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
-    let list = open(st).map_or(all, |f| f.apps.len().div_ceil(COLS) as f32 * TILE);
+        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(cols) as f32 * TILE };
+    let list = open(st).map_or(all, |f| f.apps.len().div_ceil(cols) as f32 * TILE);
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -160,9 +165,10 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, pin: bool) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    let cols = columns(a.w);
     if let Some(f) = open(st) {
-        for row in f.apps.chunks(COLS) {
-            for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+        for row in f.apps.chunks(cols) {
+            for (id, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
                 tile(ui, r, id, true);
             }
         }
@@ -173,8 +179,8 @@ pub fn body(ui: &mut Ui) {
     if pins.is_empty() {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+    for row in pins.chunks(cols) {
+        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             tile(ui, r, id, true);
         }
     }
@@ -195,8 +201,8 @@ pub fn body(ui: &mut Ui) {
     if !listed(st).is_empty() {
         ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+    for row in listed(st).chunks(cols) {
+        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             tile(ui, r, &app.id, false);
         }
     }
@@ -212,11 +218,18 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
+        if foot.w < w {
+            break;
+        }
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
     a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
+    // The card is no higher than its lines, however high the panel, and not there at all where it is narrow.
+    let wide = a.w > 480.0;
+    let high = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(CARD + 3.0 * LINE, f32::max);
+    let mut side = a.cut_right(if wide { a.w * 0.4 } else { 0.0 });
+    side = side.cut_top(high.min(side.h));
+    a.cut_right(if wide { 14.0 } else { 0.0 });
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
@@ -247,7 +260,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
-    let Some(h) = st.results.get(st.selected) else { return };
+    let Some(h) = st.results.get(st.selected).filter(|_| wide) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));

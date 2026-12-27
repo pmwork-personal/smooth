@@ -221,6 +221,10 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
+    /// Start and Home are one panel, where there is room for both.
+    pub together: bool,
+    /// What Phone Link has to say next to them, if it is there.
+    pub phone: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -233,6 +237,8 @@ pub struct Bar {
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
+    /// Folders among the apps on the bar.
+    pub app_folders: Vec<crate::start::Folder>,
     pub icons: BTreeMap<String, String>,
     /// `None` until they have been copied from Windows. Folders are among them by their id.
     pub start_pins: Option<Vec<String>>,
@@ -389,6 +395,8 @@ impl Default for Bar {
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
+            together: true,
+            phone: true,
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
@@ -398,6 +406,7 @@ impl Default for Bar {
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
+            app_folders: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
             start_folders: vec![],
@@ -533,6 +542,7 @@ impl Config {
         // The icons are part of the status now.
         self.bar.order.retain(|i| *i != Island::Tray);
         self.bar.zones.remove(&Island::Tray);
+        crate::groups::tidy(&mut self.bar.app_folders);
         if let Some(pins) = &mut self.bar.start_pins {
             crate::start::tidy(pins, &mut self.bar.start_folders);
         }
@@ -646,6 +656,13 @@ mod tests {
         let mut c = Config::default();
         c.bar.arrange(&["a".into(), "b".into()], |p, f| drop(crate::start::gather(p, f, "Łódź", &["b".into()])));
         assert_eq!(c.bar.start_pins.as_deref().unwrap(), ["a", "folder:1"]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn folders_of_the_bar_are_saved() {
+        let mut c = Config::default();
+        c.bar.pins = Some(vec!["a".into(), "b".into()]);
+        assert!(crate::groups::join(&mut c.bar.app_folders, "b", "a"));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]

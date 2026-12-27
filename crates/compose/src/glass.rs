@@ -2,7 +2,7 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
-use crate::behind::Picture;
+use crate::behind::{top_left, Picture};
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
@@ -52,24 +52,30 @@ struct Clear {
     pictures: [Picture; 2],
     /// Where the frost lies on it: on what is as low as the bar, and on panels, whose corners have more room.
     frost: [CompositionNineGridBrush; 2],
-    /// Where the picture is a little blurred, under the frost.
+    /// Where the picture is blurred more, under the frost of panels.
     soft: CompositionNineGridBrush,
     scale: f32,
 }
-/// In units of the interface: how far the rim looks further in.
-const LOOK: f32 = 4.0;
-/// Where each kind of blur begins and is whole. It gets stronger slowly, or the frost would look like a box in clear glass.
-const SOFT: (f32, f32) = (0.0, 5.0);
-const FROST: (f32, f32) = (0.5, 16.0);
-const PANEL_FROST: (f32, f32) = (0.5, 24.0);
-/// The deviation of the lesser blur.
-pub const SOFTNESS: f32 = 3.0;
+/// In units of the interface: how far the rim of a panel looks further in, through the lesser blur and through the stronger one.
+const LOOK: (f32, f32) = (9.0, 5.0);
+/// The bar is bent upright only, and by the same: a pill is 46 high.
+pub const BAR_BEND: f32 = 46.0 / (46.0 - 2.0 * LOOK.0);
+/// Where each kind of blur begins and is whole. It gets stronger slowly and from the very edge: on what is as low as the bar until the
+/// middle, on panels a good way in. Shorter, the frost looks like a box in clear glass.
+const FROST: (f32, f32) = (0.0, 21.0);
+const PANEL_SOFT: (f32, f32) = (0.0, 20.0);
+const PANEL_FROST: (f32, f32) = (0.0, 40.0);
+/// The deviations of the lesser blurs, on the bar and on panels. The first is all there is at the edge, about a tenth of the frost.
+pub const BAR_HAZE: f32 = 2.4;
+pub const HAZE: (f32, f32) = (1.8, 6.0);
 /// How round a panel is, and the frost on it.
-const PANEL: (f32, f32) = (28.0, 24.0);
+const PANEL: (f32, f32) = (28.0, 22.0);
 /// Glass higher than this is a panel.
 const HIGH: f32 = 102.0;
+/// How much of the light behind dark glass lets through where it is frosted. The tint in the settings takes more.
+const LEFT: f32 = 0.37;
 /// How much the clear glass takes from the light behind.
-const SHADE: f32 = 0.36;
+const SHADE: f32 = 0.5;
 
 impl GlassStyle {
     /// `pictures`: what is behind the window, live. With it the edge of the glass is clear, and bends what is there.
@@ -97,7 +103,7 @@ impl GlassStyle {
                     nine(n, inset, frost_pixels(n, from * scale, to * scale, round * scale, within * scale))
                 };
                 let frost = [mask(FROST, 22.0, 22.0 - FROST.1)?, mask(PANEL_FROST, PANEL.0, PANEL.1)?];
-                let soft = mask(SOFT, 22.0, 22.0 - SOFT.1)?;
+                let soft = mask(PANEL_SOFT, PANEL.0, PANEL.1)?;
                 Some(Clear { pictures, frost, soft, scale })
             }
             None => None,
@@ -308,7 +314,7 @@ impl Glass {
     }
 
     /// The picture lies under the glass, stretched about the middle, so at the rim one looks a little further in, as through the
-    /// round edge of thick glass. Over it, the blurred picture sets in at once and softly. Several sheets, each stretched less
+    /// round edge of thick glass; on the bar it comes bent. It is a little blurred everywhere. On panels, the picture that is blurred more sets in over it at once and softly. Several sheets, each stretched less
     /// than the one below, bend more finely, but cutting them took the graphics card longer than all the rest.
     fn clear_edge(&self, k: &Clear) -> Result<()> {
         let c = &self.gfx.compositor;
@@ -324,25 +330,30 @@ impl Glass {
             let all = c.CreateContainerVisual()?;
             all.StartAnimation(h!("Size"), &size)?;
             let kids = all.Children()?;
+            let wide = |side: &str, look: f32| format!("(g.{side} / Max(g.{side} - {}, 1))", look * k.scale * 2.0);
             let v = c.CreateSpriteVisual()?;
-            v.SetBrush(&p.brush)?;
+            v.SetBrush(&p.light)?;
             v.StartAnimation(h!("Size"), &from("Vector2(o.w, o.h)")?)?;
             v.StartAnimation(h!("Offset"), &from("Vector3(o.x - g.px + g.w * g.ax, o.y - g.py + g.h * g.ay, 0)")?)?;
-            v.StartAnimation(h!("CenterPoint"), &from("Vector3(g.px - g.w * g.ax + g.w / 2 - o.x, g.py - g.h * g.ay + g.h / 2 - o.y, 0)")?)?;
-            v.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector3(g.w / Max(g.w - {0}, 1), g.h / Max(g.h - {0}, 1), 1)", LOOK * k.scale * 2.0)))?)?;
+            if p.soft.is_some() {
+                v.StartAnimation(h!("CenterPoint"), &from("Vector3(g.px - g.w * g.ax + g.w / 2 - o.x, g.py - g.h * g.ay + g.h / 2 - o.y, 0)")?)?;
+                v.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector3({}, {}, 1)", wide("w", LOOK.0), wide("h", LOOK.0))))?)?;
+            }
             kids.InsertAtTop(&v)?;
-            let b = c.CreateSurfaceBrushWithSurface(&p.soft)?;
-            b.SetStretch(CompositionStretch::None)?;
-            b.SetHorizontalAlignmentRatio(0.0)?;
-            b.SetVerticalAlignmentRatio(0.0)?;
-            b.StartAnimation(h!("Offset"), &from("Vector2(o.x - g.px + g.w * g.ax, o.y - g.py + g.h * g.ay)")?)?;
-            let masked = c.CreateMaskBrush()?;
-            masked.SetSource(&b)?;
-            masked.SetMask(&k.soft)?;
-            let soft = c.CreateSpriteVisual()?;
-            soft.StartAnimation(h!("Size"), &size)?;
-            soft.SetBrush(&masked)?;
-            kids.InsertAtTop(&soft)?;
+            if let Some(more) = &p.soft {
+                // Stretched in the brush, because the mask must not be.
+                let b = top_left(c.CreateSurfaceBrushWithSurface(more)?)?;
+                let at = |o: &str, p: &str, side: &str, a: &str| format!("(o.{o} - g.{p} + g.{side} * g.{a} - g.{side} / 2) * {} + g.{side} / 2", wide(side, LOOK.1));
+                b.StartAnimation(h!("Scale"), &self.expr(&HSTRING::from(format!("Vector2({}, {})", wide("w", LOOK.1), wide("h", LOOK.1))))?)?;
+                b.StartAnimation(h!("Offset"), &from(&format!("Vector2({}, {})", at("x", "px", "w", "ax"), at("y", "py", "h", "ay")))?)?;
+                let masked = c.CreateMaskBrush()?;
+                masked.SetSource(&b)?;
+                masked.SetMask(&k.soft)?;
+                let soft = c.CreateSpriteVisual()?;
+                soft.StartAnimation(h!("Size"), &size)?;
+                soft.SetBrush(&masked)?;
+                kids.InsertAtTop(&soft)?;
+            }
             let shade = c.CreateSpriteVisual()?;
             shade.StartAnimation(h!("Size"), &size)?;
             shade.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: (SHADE * 255.0) as u8, R: 0, G: 0, B: 0 })?)?;
@@ -386,14 +397,14 @@ impl Glass {
                 // that white text can be read on it, and adds nothing of its own.
                 let src: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("behind"))?.cast()?;
                 let lively = |v| -> Result<IGraphicsEffectSource> { Effect::saturation(src.clone(), v).cast() };
-                let fx = if p.dark { Effect::gamma(lively(2.0)?, 0.46, 1.0) } else { lively(1.35)?.cast()? };
+                let fx = if p.dark { Effect::gamma(lively(2.0)?, LEFT, 1.0) } else { lively(1.35)?.cast()? };
                 let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                 brush.SetSourceParameter(h!("behind"), &behind)?;
                 self.backdrop.SetBrush(&brush)?;
                 let clear = s.clear.as_ref().filter(|_| p.dark && self.level.get() && matches!(s.backdrop, Backdrop::Live));
                 let frosted = |k: &Clear| -> Result<()> {
                     let mask = CompositionEffectSourceParameter::Create(h!("mask"))?;
-                    let fx = Effect::masked(Effect::gamma(lively(2.0)?, 0.46, 1.0).cast()?, mask.cast()?);
+                    let fx = Effect::masked(Effect::gamma(lively(2.0)?, LEFT, 1.0).cast()?, mask.cast()?);
                     let made = c.CreateEffectFactory(&fx)?;
                     let high = HIGH * k.scale;
                     for (v, mask, when) in [(&self.backdrop, &k.frost[0], format!("g.h > {high} ? 0 : 1")), (&self.panel, &k.frost[1], format!("g.h > {high} ? 1 : 0"))] {
@@ -514,6 +525,25 @@ impl Glass {
                 continue;
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
+        }
+        Ok(())
+    }
+    /// Head for a shape like a drop: the width on one spring, the height on another, and rounder on the way than it ends up. `swell`: the
+    /// spring of the corners, and the push they get.
+    pub fn pour(&self, s: Shape, (wide, tall): (Spring, Spring), swell: Option<(Spring, f32)>) -> Result<()> {
+        self.tall(s.rect.h > self.high.get())?;
+        let now = Instant::now();
+        let target = self.numbers(s);
+        let round = swell.map_or(tall, |s| s.0);
+        let mut vals = self.values.borrow_mut();
+        for (i, a) in vals.iter_mut().enumerate() {
+            let push = swell.map_or(0.0, |s| s.1);
+            if i == 4 && push > 0.0 {
+                a.push(now, push);
+            } else if a.target() == target[i] {
+                continue;
+            }
+            drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], Some([wide, tall, wide, tall, round][i]), now)?;
         }
         Ok(())
     }

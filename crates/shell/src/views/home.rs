@@ -8,7 +8,7 @@ use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
-const W: f32 = 456.0;
+pub const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 /// Three notifications and the buttons above them.
 const LIST: f32 = TOP + 3.0 * 62.0;
@@ -379,7 +379,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         // The field under the to-dos goes with it.
         let top = above - if t == Tab::Todo { 48.0 } else { 6.0 };
         let row = rows + ((st.day.days() - first.days()) / 7) as f32 * 40.0;
-        ui.out.fold = Some(Fold { open: st.month, top, rows, end: a.y, row });
+        ui.out.fold = Some(Fold { open: st.month, top, rows, end: a.y, row, left: 0.0 });
     }
     a.cut_top(8.0);
     let list = st.agenda(st.day);

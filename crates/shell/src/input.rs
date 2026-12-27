@@ -10,8 +10,9 @@ use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island, Zone};
 use smooth_core::edit::{Move, TextBox};
+use smooth_core::groups::Cell;
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, over, Over};
 use smooth_core::start::{self, Drop};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
@@ -139,7 +140,7 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (_, Some(id)) if far > ISLAND_DRAG && self.panel() == Some(&What::Start) && !matches!(slot, Slot::Bar(Island::Apps | Island::Status)) => {
+                    (_, Some(id)) if far > ISLAND_DRAG && self.panel().is_some_and(What::has_start) && !matches!(slot, Slot::Bar(Island::Apps | Island::Status)) => {
                         let (slot, place) = (*slot, *place);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
@@ -199,9 +200,17 @@ impl App {
             }
             Grab::App(id, _) => {
                 let id = id.clone();
+                let edge = self.screens[n].island(Island::Apps).filter(|_| self.open_folder(n).is_some());
+                if edge.is_some_and(|r| x < r.x - PULL_OUT / 2.0 || x > r.right() + PULL_OUT / 2.0) {
+                    // Out of an open folder it is on the bar again, and still in the hand.
+                    self.close(false);
+                    self.set(|c| smooth_core::groups::leave(&mut c.bar.app_folders, &id));
+                    return;
+                }
                 // Pulled out of the row, an app takes the whole island with it.
                 match self.screens[n].island(Island::Apps).filter(|r| x < r.x - PULL_OUT || x > r.right() + PULL_OUT) {
                     Some(r) => {
+                        self.st.onto = None;
                         self.drop_app(n, &id);
                         let grip = (x - r.cx()).clamp(-r.w / 2.0, r.w / 2.0);
                         self.grab = Grab::Island(Island::Apps, grip);
@@ -335,7 +344,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.shown.panel.is_none() || (windows.is_none() || matches!(self.panel(), Some(What::AppFolder(_)))) && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -373,7 +382,8 @@ impl App {
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
+            // In an open folder their names have to do: the pictures would close it.
+            if !matches!(self.panel(), Some(What::AppFolder(_))) && self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.clone()), mon, r);
                 }
@@ -569,6 +579,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, win) => {
+                self.st.onto = None;
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
                 }
@@ -640,6 +651,13 @@ impl App {
         }
     }
 
+    /// The folder of the bar that is open on this screen.
+    fn open_folder(&self, n: usize) -> Option<String> {
+        match self.screens[n].surface(Slot::Bar(Island::Apps)).map(|s| &s.what) {
+            Some(What::AppFolder(id)) => Some(id.clone()),
+            _ => None,
+        }
+    }
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
@@ -648,25 +666,49 @@ impl App {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)
         });
-        // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
-        if to != from {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
-            }
+        let all: Vec<f32> = centres.iter().map(|c| c.1).collect();
+        let inside = self.open_folder(n);
+        // There are no folders in folders.
+        let over = if inside.is_some() || start::is_folder(&id) { Over::Place(drop_index(&all, from, x)) } else { over(&all, from, x, crate::views::bar::SLOT) };
+        let onto = match over {
+            Over::On(i) => centres.get(i).map(|c| c.0.clone()),
+            Over::Place(_) => None,
+        };
+        if self.st.onto != onto {
+            self.st.onto = onto;
+            self.dirty |= topic::APPS;
         }
+        // The others make room.
+        let to = match over {
+            Over::Place(to) if to != from => to,
+            _ => return,
+        };
+        let monitor = self.screens[n].m.id;
+        let mut cells: Vec<Vec<String>> = match &inside {
+            Some(f) => self.st.in_folder(f, monitor).into_iter().map(|t| vec![t.id]).collect(),
+            None => self.st.row_on(monitor).iter().map(|c| c.tasks().iter().map(|t| t.id.clone()).collect()).collect(),
+        };
+        move_item(&mut cells, from, to);
+        smooth_core::groups::reorder(&mut self.st.order, &cells.concat());
+        self.windows();
     }
-    fn drop_app(&mut self, n: usize, _id: &str) {
+    fn drop_app(&mut self, n: usize, id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
-        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
+        let onto = self.st.onto.take();
+        // What is in a folder is pinned.
+        let new: Vec<&str> = onto.iter().flat_map(|on| [on.as_str(), id]).filter(|a| !start::is_folder(a)).collect();
+        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o) || new.contains(&o.as_str())).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
+        }
+        if let Some(on) = onto {
+            self.set(|c| {
+                smooth_core::groups::join(&mut c.bar.app_folders, id, &on);
+            });
         }
     }
     /// The tile under the pointer, and which part of it.
@@ -815,7 +857,7 @@ impl App {
         }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            s.page.scroll(cx, &what, x - s.rect.x, -delta as f32 / 120.0 * NOTCH)
         });
         self.hover = None;
         self.point(n, Some((x, y)));
@@ -840,7 +882,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start | What::Hub => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
         }
@@ -991,10 +1033,10 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel().is_some_and(What::has_start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
-            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.folder.is_some() => return self.start_folder(None),
+            VK_ESCAPE if self.panel().is_some_and(What::has_start) && !searching && self.st.folder.is_some() => return self.start_folder(None),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -1223,8 +1265,9 @@ impl App {
         use keys::Key;
         let toggle = |a: &mut App, w: What, any: bool| {
             let here = a.here();
+            let shown = a.merged(w.clone(), here);
             let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
-            match answer(open, &w, here, any) {
+            match answer(open, &shown, here, any) {
                 Answer::Close => a.close(true),
                 Answer::Open => a.open(w, Some(here), None),
                 Answer::Move => {
@@ -1244,7 +1287,7 @@ impl App {
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 // The same as the bell on the bar.
-                let open = self.panel() == Some(&What::Home);
+                let open = self.panel().is_some_and(What::has_home);
                 let there = self.st.tab == Tab::Notes && self.st.front == Front::Notes;
                 (self.st.front, self.st.tab) = (Front::Notes, Tab::Notes);
                 self.st.month &= open && there;
@@ -1263,8 +1306,10 @@ impl App {
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                match self.st.row_on(at.monitor).get(n) {
+                    Some(Cell::App(t)) => self.act(if new { Act::NewWindow(t.id.clone()) } else { Act::App(t.id.clone()) }, at),
+                    Some(Cell::Folder(id, _)) => self.act(Act::AppFolder(id.clone()), at),
+                    None => {}
                 }
             }
             Key::VolumeUp => self.volume(2),
@@ -1440,7 +1485,7 @@ impl App {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     (self.st.front, self.st.month) = (Front::Notes, false);
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
-                        self.open_soft(What::Home, m, r);
+                        self.open_soft(self.merged(What::Home, m), m, r);
                     }
                 }
                 self.cancel(Tick::Unhover);

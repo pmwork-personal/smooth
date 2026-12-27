@@ -54,7 +54,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
         Some(b) => Drawn::Icon(b, 1.0),
         None => Drawn::Letter(tray_label(ui.st, i)),
     };
-    ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw, magnify: false });
+    ui.out.sprites.push(Sprite { key, r: q.center(16.0, 16.0), draw, magnify: false, holds: vec![] });
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)

@@ -13,6 +13,7 @@ Everything is on the bar
 Everywhere in Windows
 Explorer steps in when Arke does not answer
 Find them with
+Folder
 Folders
 Folders open in Explorer again
 Folders: {}
@@ -30,16 +31,19 @@ New ones arrive here without a banner
 Not installed, so Windows does it
 Not running, so Windows does it
 On all disks it knows
+One panel for both, on screens with room for it
 Only here, until you switch it on in Arke too
 Open Windows Explorer
 Open and rename
 Open folders with
 Open its page
 Opens with the network and sound icons
+Phone Link
 Pins and folders of Windows
 Pins copied from Windows
 Player in quick settings
 Processor and memory
+Start and notifications together
 Switch off “Open folders in Arke” in Arke
 Switch on “Search this PC” in Arke
 Take out of the folder
@@ -49,3 +53,4 @@ Ungroup
 Windows Explorer
 Windows does not let its “Do not disturb” be changed
 Windows does not tell what is pinned
+Your phone next to Start, as Phone Link shows it there

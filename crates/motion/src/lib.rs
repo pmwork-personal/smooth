@@ -113,6 +113,11 @@ impl Animated {
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };
     }
+    /// Give it a push from where it is. The next `go` sets out with it.
+    pub fn push(&mut self, now: Instant, velocity: f32) {
+        let x = self.value(now);
+        *self = Self { from: x, velocity, start: now, instant: false, ..*self };
+    }
     /// Head for `target`, keeping position and velocity. Returns the starting velocity.
     pub fn go(&mut self, now: Instant, target: f32, spring: Option<Spring>) -> f32 {
         let Some(spring) = spring else {
@@ -174,6 +179,23 @@ impl Motion {
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.78)
+    }
+    /// What opens runs like a drop: to the sides first, and up a little later. These are the two springs.
+    pub fn pour(&self) -> Option<(Spring, Spring)> {
+        self.spring(17.0, 0.74).zip(self.spring(12.5, 0.8))
+    }
+    /// The same for something small that comes out of a button, where nobody wants to wait.
+    pub fn drip(&self) -> Option<(Spring, Spring)> {
+        self.spring(27.0, 0.72).zip(self.spring(21.0, 0.8))
+    }
+    /// The row of apps closing around a folder, and opening again.
+    pub fn wobble(&self) -> Option<Spring> {
+        self.spring(18.0, 0.66)
+    }
+    /// How round something gets on its way: this spring, pushed so that it goes past its target by about `more`.
+    pub fn swell(&self, more: f32) -> Option<(Spring, f32)> {
+        let push = if self.style == Style::Calm { 0.0 } else { more };
+        self.spring(11.0, 1.0).map(|s| (s, push * s.omega * std::f32::consts::E))
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
@@ -243,6 +265,20 @@ impl Motion {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_push_goes_past_the_target_and_comes_back() {
+        let t0 = Instant::now();
+        let (spring, push) = Motion::default().swell(60.0).unwrap();
+        let mut a = Animated::new(30.0);
+        a.push(t0, push);
+        a.go(t0, 40.0, Some(spring));
+        let at = |ms| a.value(t0 + Duration::from_millis(ms));
+        let top = (0..60).map(|i| at(i * 10)).fold(0.0, f32::max);
+        assert!((85.0..105.0).contains(&top), "{top}");
+        assert!((at(1500) - 40.0).abs() < 0.1);
+        assert_eq!(Motion { style: Style::Calm, ..Default::default() }.swell(60.0).unwrap().1, 0.0);
+        assert!(Motion { reduced: true, ..Default::default() }.pour().is_none());
+    }
     #[test]
     fn arrives_and_overshoots_as_configured() {
         let s = Spring::new(15.0, 0.7);

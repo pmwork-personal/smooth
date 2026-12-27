@@ -122,6 +122,8 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+    /// What lights up instead of it: several places can look like one button.
+    pub lit: Option<Rect>,
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -132,6 +134,8 @@ pub struct Sprite {
     pub draw: Drawn,
     /// Grows when the pointer comes near.
     pub magnify: bool,
+    /// What is inside: pictures with these keys come out of this one, and go into it.
+    pub holds: Vec<String>,
 }
 #[derive(Clone)]
 pub enum Drawn {
@@ -141,6 +145,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// The first pictures of a folder.
+    Folder(Vec<Drawn>),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -149,6 +155,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Folder(a), Drawn::Folder(b)) => a == b,
             _ => false,
         }
     }
@@ -173,6 +180,8 @@ pub struct Fold {
     pub end: f32,
     /// The one that is also there when it is closed.
     pub row: f32,
+    /// What is left of this stays as it is.
+    pub left: f32,
 }
 
 /// Everything a view declares besides what it paints.
@@ -181,6 +190,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// The same for a second one, on the right.
+    pub side: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -225,6 +236,30 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
     }
+    /// Draw another view in a part of this one. `right`: its list is the second one.
+    pub fn part(&mut self, at: Rect, right: bool, draw: impl FnOnce(&mut Ui)) {
+        let (st, ctx) = (self.st, self.ctx);
+        let mut out = Out::default();
+        self.p.inner(at, |p| {
+            let mut ui = Ui::new(p, st, ctx);
+            draw(&mut ui);
+            out = ui.out;
+        });
+        let to = |r: Rect| r.offset(at.x, at.y);
+        let all = &mut self.out;
+        all.spots.extend(out.spots.into_iter().map(|s| Spot { r: to(s.r), lit: s.lit.map(to), ..s }));
+        all.sprites.extend(out.sprites.into_iter().map(|s| Sprite { r: to(s.r), ..s }));
+        all.edits.extend(out.edits.into_iter().map(|(f, r, s)| (f, to(r), s)));
+        all.thumbs.extend(out.thumbs.into_iter().map(|(h, r)| (h, to(r))));
+        all.blocks.extend(out.blocks.into_iter().map(|b| Block { r: to(b.r), ..b }));
+        all.caret = out.caret.map(to).or(all.caret);
+        all.ring = out.ring.map(|(r, q)| (to(r), q)).or(all.ring);
+        all.wave = out.wave.map(|(r, c)| (to(r), c)).or(all.wave);
+        all.marquee = out.marquee.map(|(r, t, s)| (to(r), t, s)).or(all.marquee.take());
+        all.fold = out.fold.map(|f| Fold { top: f.top + at.y, rows: f.rows + at.y, end: f.end + at.y, row: f.row + at.y, left: f.left + at.x, ..f }).or(all.fold);
+        let list = if right { &mut all.side } else { &mut all.body };
+        *list = out.body.map(|(r, h)| (to(r), h)).or(*list);
+    }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
     }
@@ -261,6 +296,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             drag: None,
             take: None,
             pic: None,
+            lit: None,
         });
         self.out.spots.last_mut().unwrap()
     }
@@ -429,6 +465,14 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Folder(all) => {
+            p.fill(r, r.h * 0.28, c.track);
+            let (edge, gap) = (r.h * 0.13, r.h * 0.07);
+            let s = (r.h - 2.0 * edge - gap) / 2.0;
+            for (n, d) in all.iter().take(4).enumerate() {
+                draw_sprite(p, c, d, rect(r.x + edge + (n % 2) as f32 * (s + gap), r.y + edge + (n / 2) as f32 * (s + gap), s, s));
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

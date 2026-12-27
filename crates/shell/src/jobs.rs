@@ -55,6 +55,7 @@ pub enum Msg {
     StartPins(Option<StartPins>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    Phone(Option<(smooth_core::phone::Phone, Vec<Option<Pixels>>)>),
     Files(String, Vec<os::files::Hit>),
     /// A window under the bar has moved, come or gone.
     Behind,
@@ -355,6 +356,17 @@ pub fn describe(link: &Link, exe: String) {
 pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+}
+/// What Phone Link has written down for Start, if it is there.
+pub fn phone(link: &Link) {
+    let link = link.clone();
+    thread("phone", move || {
+        let seen = os::phone::card().and_then(|c| smooth_core::phone::parse(&c)).map(|mut p| {
+            let pictures = std::mem::take(&mut p.images).iter().map(|b| os::image::decode(b, 128).ok()).collect();
+            (p, pictures)
+        });
+        link.send(Msg::Phone(seen));
+    });
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

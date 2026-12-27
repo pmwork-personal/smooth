@@ -11,7 +11,11 @@ README is still the original's, so where the two disagree, this page is right.
 ### The bar
 
 - **Three zones.** Islands are dragged to the left, the middle or the right, and snap to the nearest. An outline shows where.
-- **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that.
+- **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that. Where Start and Home are one panel, the
+  three are one button as well; which part was clicked only decides whether the month is open.
+- **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, and a click anywhere else
+  brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
+  with a single app is none.
 - **Status pill:** arrow, pinned tray icons, music, weather, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
   gets less room on a narrow screen.
 - **Processor and memory** share an island, and **graphics card and its memory** have one.
@@ -37,6 +41,12 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 | Arrow | The tray icons that are not on the bar, over the bar itself |
 
 - In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
+- **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size while searching and with the month open. On a narrower
+  screen Start gets fewer columns, and below that they are two panels again. *Settings → Bar → Start and notifications together* turns it off.
+- **The phone** stands on the left of it: what Phone Link shows beside the Start of Windows. Phone Link writes that into a file, which is read when the panel
+  opens, and never kept. A click opens only addresses of Phone Link and of the settings.
+- What opens runs like a drop: first to the sides, then up, and rounder on the way. Menus run out of the place that was clicked. Pills do not melt into each other:
+  the shape of the glass is a rounded rectangle, and cannot have a neck.
 - The timer and *Focus* are under the calendar. *Do not disturb* and *Clear all* are above the notifications.
 - The arrow does not open another page: the status pill grows, and its last row stays where it was. Icons are dragged between the two rows to pin
   them or take them down, and within a row to sort them.
@@ -47,10 +57,10 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 Black and see-through. It darkens whatever is behind it, adds no colour of its own, and is black over black. Along the edge the colour behind shows
 stronger, but never whiter than it is.
 
-At the edge the glass is clear and bends what is behind it, live, as on a Mac. How that looks was settled in many small steps, so change it with care:
+At the edge the glass is almost clear and bends what is behind it, live, as on a Mac. How that looks was settled in many small steps, so change it with care:
 
-- The sharp, bent rim is very thin. Wider looked like a thick border.
-- From there the blur gets stronger slowly and over a long way: a little blurred at once, and frost only much further in. A short way makes the frost look like
+- It is nowhere quite clear. At the very edge there is about a tenth of the blur; quite clear glass there did not look good.
+- From there the blur gets stronger slowly and over a long way: on a pill until its middle, on a panel some 40 units in. A short way makes the frost look like
   a box in clear glass, and so do square corners.
 - It is never a still picture, not even for a moment. What is behind may be a video.
 
@@ -73,6 +83,10 @@ At the edge the glass is clear and bends what is behind it, live, as on a Mac. H
 | Folders of Start | `core/start.rs`, `platform/start.rs` |
 | Rows and order of the tray | `core/tray.rs`; dragging in `shell/input.rs` (`drag_tray`) |
 | Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
+| Folders of the bar | `core/groups.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app` and `drop_app` in `shell/input.rs`; `What::AppFolder` |
+| Start and Home together | `views/hub.rs`, `merged` in `shell/app.rs`, the second list (`side`) in `shell/surface.rs` |
+| The phone | `core/phone.rs`, `platform/phone.rs`, `views/phone.rs` |
+| Running like a drop | `pour`, `drip`, `wobble` and `swell` in `motion`; `Glass::pour`; `drop_in` in `shell/surface.rs` |
 | Whose cover it is | `core/covers.rs` |
 | Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
 | Who finds files for Start | `core/finding.rs`, `platform/files.rs`, `platform/ask.rs` |
@@ -116,7 +130,7 @@ other 14 languages of the original do not have them and show English there. A te
 ## Looking at it
 
 `smooth --render <view> out.png` paints a view without a window. Added here: `bar-apart`, `bar-long`, `home-day`, `home-timer`, `notes-many`, `media`,
-`start-folders`, `start-folder`, `tray-apart`, `tray-drag`, `tray-icons`, `tray-quick`, `menu-folders`.
+`start-folders`, `start-folder`, `hub`, `hub-day`, `hub-search`, `hub-phone`, `bar-folders`, `bar-onto`, `folder-open`, `menu-app-folder`, `tray-apart`, `tray-drag`, `tray-icons`, `tray-quick`, `menu-folders`.
 
 That shows no movement and no real glass. For those, [capture.rs](capture.rs) records what the compositor makes of a surface, frame by frame and
 without anything on screen. It is not part of the program; the top of the file says how to put it in for a while.
@@ -145,4 +159,5 @@ quick settings and the updater.
 - **Not everything from 0.6.0 has been tried live here:** full-screen games, input methods, WPA3, the volume gesture of a touchpad.
 - What becomes of the clear edge when the graphics driver is reset has not been tried.
 - Over HDR video the clear edge keeps the full brightness, but the frost further in stops at ordinary white, as Windows' own does.
+- The card of Phone Link is not documented. If its form changes, the phone is left out.
 - Going back from Arke to Explorer in the settings has not been tried live yet.

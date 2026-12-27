@@ -83,6 +83,15 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+fn folders_on_the_bar(st: &mut State) {
+    let ids: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
+    for (what, on) in [(3, 1), (4, 1), (6, 5)] {
+        if let (Some(what), Some(on)) = (ids.get(what), ids.get(on)) {
+            let home = smooth_core::start::home(&st.cfg.bar.app_folders, on).map_or(on.clone(), |f| f.id.clone());
+            smooth_core::groups::join(&mut st.cfg.bar.app_folders, what, &home);
+        }
+    }
+}
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().chain([Island::Memory]).find(|i| format!("{i:?}").to_lowercase() == s);
@@ -107,6 +116,39 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "home" => What::Home,
+        "hub" | "hub-day" | "hub-search" | "hub-phone" => {
+            if name == "hub-day" {
+                (st.front, st.month) = (Front::Day, true);
+            }
+            if name == "hub-search" {
+                st.drafts.insert(Field::Search, TextBox::new("no"));
+                st.field = Some(Field::Search);
+                st.results = crate::search::results(st, "no");
+            }
+            if name == "hub-phone" {
+                use smooth_core::phone::{Entry, Phone};
+                let e = |title: &str, text: &str| Entry { title: title.into(), text: text.into(), ..Default::default() };
+                let links = vec![e("Messages", ""), e("Calls", ""), e("Photos", "")];
+                let recent = vec![e("Olek Kowal", "See you at eight"), e("Photo", "Just now")];
+                st.phone = Some((Phone { name: "Ada's phone".into(), battery: "82%".into(), device: Some(e("", "")), links, heading: "Recent".into(), recent, ..Default::default() }, vec![]));
+            }
+            What::Hub
+        }
+        "folder-open" => {
+            folders_on_the_bar(st);
+            What::AppFolder("folder:1".into())
+        }
+        "bar-folders" | "bar-onto" => {
+            folders_on_the_bar(st);
+            if name == "bar-onto" {
+                st.onto = st.row_on(1).get(1).map(|c| c.id().to_string());
+            }
+            return Some(vec![]);
+        }
+        "menu-app-folder" => {
+            folders_on_the_bar(st);
+            What::Menu(Menu::AppFolder("folder:1".into()))
+        }
         "home-day" => {
             st.notes = st.notes.iter().cycle().take(14).cloned().collect();
             (st.front, st.month) = (Front::Day, true);
@@ -398,9 +440,10 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         views::draw(&mut ui, &what);
                         out = ui.out;
                     });
-                    if let Some((a, h)) = out.body {
+                    for (list, right) in [(out.body, false), (out.side, true)] {
+                        let Some((a, h)) = list else { continue };
                         p.clip(a);
-                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what, right));
                         p.unclip();
                     }
                 })?;
@@ -487,11 +530,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
         }
-        if let Some((r, h)) = out.body {
+        for (list, right) in [(out.body, false), (out.side, true)] {
+            let Some((r, h)) = list else { continue };
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
-                views::body(&mut ui, w);
+                views::body(&mut ui, w, right);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
                     p.stroke(r, q, 2.0, st.pal.accent);

@@ -55,6 +55,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            if smooth_core::start::home(&st.cfg.bar.app_folders, id).is_some() {
+                let k = id.clone();
+                v.push(i(g::BACK, tr("Take out of the folder"), Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| smooth_core::groups::leave(&mut c.bar.app_folders, &k)))));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -86,6 +90,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::FOLDER, tr("Open and rename"), Act::StartFolder(Some(id.clone()))),
                 i(g::UNPIN, tr("Ungroup"), super::start::arrange(st, move |pins, folders| smooth_core::start::spill(pins, folders, &k))),
             ]
+        }
+        Menu::AppFolder(id) => {
+            let k = id.clone();
+            let apart = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.bar.app_folders.retain(|f| f.id != k)));
+            vec![i(g::FOLDER, tr("Open"), Act::AppFolder(id.clone())), i(g::UNPIN, tr("Ungroup"), apart)]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.

@@ -602,3 +602,7 @@ Not running, so Windows does it = Nie działa, więc robi to Windows
 Not installed, so Windows does it = Nie ma go tu, więc robi to Windows
 Switch on “Search this PC” in Arke = Włącz „Search this PC” w Arke
 On all disks it knows = Na wszystkich dyskach, które zna
+Start and notifications together = Start i powiadomienia razem
+One panel for both, on screens with room for it = Jeden panel dla obu, na ekranach, na których się zmieści
+Phone Link = Łącze z telefonem
+Your phone next to Start, as Phone Link shows it there = Telefon obok menu Start, tak jak pokazuje go Łącze z telefonem

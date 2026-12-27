@@ -60,11 +60,12 @@ backdrop brush: it refuses to move or stretch it, and has no effect that bends. 
 previews are made of (`compose/thumbs.rs`). The window manager draws them; nothing is recorded, and nothing stands still.
 
 - `platform/behind.rs` says which windows are under the glass, lowest first, and follows them as they move. It sleeps while no bar is in sight.
-- `compose/behind.rs` puts their live pictures where the windows are. Two parts of that scene are kept as pictures, each sharp and a little blurred: one
-  for the bar, one for the open panel. A single one would be as wide as the bar and as high as the panel, and is drawn again for every use.
-- `Glass::clear_edge` lays under the frost, from below: the sharp picture, stretched a little about the middle of the glass, so the rim shows what is
-  further in; the blurred one, which sets in at once; and a shade. The frost on top has a mask that starts at nothing. All numbers are constants at the top of
-  `compose/glass.rs`. Panels have a mask of their own: the one for pills leaves the frost with square corners there.
+- `compose/behind.rs` puts their live pictures where the windows are. Two parts of that scene are kept as pictures: one for the bar, one for the open panel. A
+  single one would be as wide as the bar and as high as the panel, and is drawn again for every use. Both are a little blurred, so the glass is nowhere quite
+  clear; for the panel there is one with more blur as well.
+- `Glass::clear_edge` lays them under the frost, stretched about the middle of the glass, so the rim shows what is further in, and a shade over them. The frost on
+  top has a mask that starts at nothing at the edge and is whole only a good way in. All numbers are constants at the top of `compose/glass.rs`. Panels have a mask
+  of their own: the one for pills leaves the frost with square corners there.
 
 Rules that were learned the hard way:
 
@@ -79,6 +80,9 @@ Rules that were learned the hard way:
   chain and fields of known brightness is enough: record the result with a 16-bit float frame pool and compare the numbers.
 - It costs per use, not per pixel. Several sheets, each cut to its shape and stretched less than the one below, bend more finely, but took more than twice
   the time of the whole glass, and frames were late when the bar slid in: everything on it changes its size then.
+- **Never stretch a blurred picture for each piece of glass.** Windows then blurs it again for each of them, whatever its size; that alone took half as long as all of
+  the glass. Stretching a sharp one costs next to nothing. So the picture of the bar is bent first, upright only and for all pills at once, and blurred after that.
+  On the one open panel both blurs are stretched, which does not matter.
 - It should cost hardly more than plain glass, which takes the graphics card about half a millisecond for each frame. The card may be busy with a video.
 
 ## Movement
@@ -109,6 +113,13 @@ arrangement to the next.
 To put a moving value somewhere *at once*, start an animation of a millisecond (`glass::put`). Stopping the old one and setting the value looks right
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
+
+A panel opens on two springs, a quick one for its width and a slower one for its height, while the corners get a push that makes them rounder than they end up
+(`Glass::pour`). What stands next to it moves on the spring of the width, or the two would run into each other. A menu begins as a small drop at its anchor, which
+is the point that was clicked, so its content stays where it will be and is only uncovered.
+
+Pictures lie above the glass and are not cut off by it. One that is new and beyond the old edge therefore waits until the glass has got there. A picture that
+`holds` others is where they come out of and go into.
 
 If Windows is set to show no animations, values jump and only short fades remain.
 

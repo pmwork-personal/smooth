@@ -6,6 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Island, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
+use smooth_core::groups::Cell;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
@@ -26,6 +27,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Both of them next to each other.
+    Hub,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -36,6 +39,8 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
+    /// A folder on the bar, open: the bar shows only the apps in it.
+    AppFolder(String),
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -44,6 +49,15 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+}
+
+impl What {
+    pub fn has_start(&self) -> bool {
+        matches!(self, What::Start | What::Hub)
+    }
+    pub fn has_home(&self) -> bool {
+        matches!(self, What::Home | What::Hub)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +77,8 @@ pub enum Menu {
     App(String),
     StartApp(String),
     StartFolder(String),
+    /// A folder on the bar.
+    AppFolder(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -205,6 +221,8 @@ pub enum Act {
     StartPin(String, bool),
     /// Show what is in a folder of Start, or leave it.
     StartFolder(Option<String>),
+    /// Open a folder on the bar, or close it.
+    AppFolder(String),
     /// Copy the pins from the Start of Windows.
     StartCopy,
     Uninstall(String),
@@ -458,6 +476,8 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    /// The app or folder on the bar that a dragged app lies on.
+    pub onto: Option<String>,
     /// The open folder of Start.
     pub folder: Option<String>,
     /// An island being dragged, and the zone it would go to.
@@ -477,6 +497,8 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// What Phone Link says, and its pictures.
+    pub phone: Option<(smooth_core::phone::Phone, Vec<Option<Rc<Bitmap>>>)>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -557,6 +579,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             tray_drag: None,
+            onto: None,
             folder: None,
             moving: None,
             weather: None,
@@ -573,6 +596,7 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            phone: None,
             timer: None,
             tab: Tab::Notes,
             day: Date::of(now),
@@ -660,6 +684,14 @@ impl State {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    /// The same with folders in the place of the apps that are in one.
+    pub fn row_on(&self, monitor: isize) -> Vec<Cell> {
+        smooth_core::groups::cells(self.tasks_on(monitor), &self.cfg.bar.app_folders)
+    }
+    /// What is in a folder of the bar, on one screen.
+    pub fn in_folder(&self, id: &str, monitor: isize) -> Vec<Task> {
+        self.row_on(monitor).iter().find(|c| c.id() == id).map_or(vec![], |c| c.tasks().to_vec())
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {

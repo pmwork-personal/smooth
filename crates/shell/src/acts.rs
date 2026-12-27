@@ -64,6 +64,7 @@ impl App {
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
+            Act::AppFolder(id) => self.act(Act::Toggle(What::AppFolder(id)), at),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -78,7 +79,10 @@ impl App {
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    smooth_core::groups::leave(&mut c.bar.app_folders, &id);
+                });
             }
             Act::StartPin(id, on) => {
                 let now = crate::views::start::pinned(&self.st);
@@ -552,7 +556,8 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        // From the search it was the answer; next to it, it is only a button.
+        if self.panel() == Some(&What::Start) || self.panel() == Some(&What::Hub) && !self.st.draft(Field::Search).trim().is_empty() {
             self.close(true);
         }
     }

@@ -95,6 +95,30 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// What a dragged app would do where it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Take that place; its own if nothing is near.
+    Place(usize),
+    /// Lie on that one.
+    On(usize),
+}
+/// The same for things that can be put on one another. A neighbour is lain on around its middle, and gives way once the pointer is past it.
+pub fn over(centres: &[f32], from: usize, x: f32, slot: f32) -> Over {
+    let near = slot * 0.36;
+    if let Some(i) = (0..centres.len()).find(|i| *i != from && (x - centres[*i]).abs() <= near) {
+        return Over::On(i);
+    }
+    let mut i = from;
+    while i + 1 < centres.len() && x > centres[i + 1] + near {
+        i += 1;
+    }
+    while i > 0 && x < centres[i - 1] - near {
+        i -= 1;
+    }
+    Over::Place(i)
+}
+
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     if from != to && from < v.len() && to < v.len() {
         let x = v.remove(from);
@@ -141,6 +165,14 @@ mod tests {
         assert_eq!(land((800.0, 600.0), (-1919.0, 361.0), work), rect(-1920.0, 360.0, 800.0, 600.0));
         assert_eq!(land((800.0, 600.0), (-1.0, 1399.0), work), rect(-800.0, 800.0, 800.0, 600.0));
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
+    }
+    #[test]
+    fn onto_a_neighbour_or_past_it() {
+        let c = [20.0, 60.0, 100.0, 140.0];
+        assert_eq!([20.0, 40.0, 55.0, 70.0, 80.0].map(|x| over(&c, 0, x, 40.0)), [Over::Place(0), Over::Place(0), Over::On(1), Over::On(1), Over::Place(1)]);
+        // Having taken a place, it does not lie on the one that made room.
+        assert_eq!(over(&c, 1, 78.0, 40.0), Over::Place(1));
+        assert_eq!([500.0, -9.0].map(|x| over(&c, 2, x, 40.0)), [Over::Place(3), Over::Place(0)]);
     }
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }
