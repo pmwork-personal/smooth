@@ -93,6 +93,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 
 ### Windows
 
+- **Started from a terminal, Smooth belongs to nobody** (`guard::let_go`). A terminal that is closed may end everything that was started from it, and the program was gone
+  without a trace; only its guard was safe from that.
 - **Start folders** are read from Windows' own Start, once.
 - **Do not disturb** is the setting of Windows, not one of Smooth's own.
 - **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.

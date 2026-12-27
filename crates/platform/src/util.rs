@@ -44,6 +44,26 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// The file name of the program that started this one, in small letters. `None` if that is gone.
+pub fn starter() -> Option<String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut all = vec![];
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            all.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase()));
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+        let me = std::process::id();
+        let parent = all.iter().find(|p| p.0 == me)?.1;
+        all.into_iter().find(|p| p.0 == parent).map(|p| p.2)
+    }
+}
+
 /// When a program was started, in the time of Windows; zero if that may not be known.
 pub fn started(pid: u32) -> u64 {
     unsafe {
@@ -445,6 +465,11 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn it_knows_what_started_it() {
+        let by = super::starter().expect("something started the tests");
+        assert!(by.ends_with(".exe") && by == by.to_lowercase(), "{by}");
+    }
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
