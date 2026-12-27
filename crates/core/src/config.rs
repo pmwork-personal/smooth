@@ -283,7 +283,9 @@ pub struct Bar {
     /// What Phone Link has to say next to them, if it is there.
     pub phone: bool,
     pub hide: Hide,
-    /// Only while the bar never hides.
+    /// The same for other screens than the main one, once it was changed anywhere.
+    pub hides: BTreeMap<String, Hide>,
+    /// Only where the bar never hides.
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
@@ -390,6 +392,21 @@ impl Bar {
         };
         f(&mut now);
         self.trays.insert(s.into(), now);
+    }
+    /// When the bar of a screen hides; `None` is the main one.
+    pub fn hide_on(&self, screen: Option<&str>) -> Hide {
+        screen.and_then(|s| self.hides.get(s)).copied().unwrap_or(self.hide)
+    }
+    /// Change that on this screen and nowhere else: the `others` go on as they did.
+    pub fn hide_there(&mut self, screen: Option<&str>, others: &[String], to: Hide) {
+        if let Some(s) = screen {
+            self.hides.insert(s.into(), to);
+            return;
+        }
+        for o in others {
+            self.hides.entry(o.clone()).or_insert(self.hide);
+        }
+        self.hide = to;
     }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         self.arrange_tray(None, &[], |t| t.toggle(key));
@@ -525,6 +542,7 @@ impl Default for Bar {
             together: true,
             phone: true,
             hide: Hide::Never,
+            hides: BTreeMap::new(),
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
@@ -849,6 +867,17 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn the_bar_hides_on_one_screen_and_not_on_the_other() {
+        let mut b = Config::parse("[bar]\nhide = \"always\"\n").bar;
+        assert_eq!((b.hide_on(None), b.hide_on(Some("two"))), (Hide::Always, Hide::Always), "one setting was for all of them");
+        b.hide_there(Some("two"), &[], Hide::Never);
+        assert_eq!((b.hide_on(None), b.hide_on(Some("two")), b.hide_on(Some("three"))), (Hide::Always, Hide::Never, Hide::Always));
+        b.hide_there(None, &["two".into(), "three".into()], Hide::Covered);
+        assert_eq!((b.hide_on(None), b.hide_on(Some("two")), b.hide_on(Some("three"))), (Hide::Covered, Hide::Never, Hide::Always), "the main one changes alone");
+        let kept = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string(&kept).unwrap()).bar.hides, b.hides);
     }
     #[test]
     fn values_are_clamped() {

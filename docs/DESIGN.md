@@ -116,6 +116,8 @@ library itself draws whole windows with an engine of its own.
   that of their contents. `Page::aimed` says what it is over: the place that would light up, in a list only as far as that can be seen. Menus and the settings light up as before.
   On small buttons its rim is thinner and bends less (`Drop::roomy`), or that would be all there is of the icon.
 - **What lies on the glass** (tiles, fields, sliders, switches) is painted by `slab` in `shell/ui.rs`: an edge with light on it, and hardly any body.
+- **Pills that are away** keep their place on the bar in all of this, and one that comes out alone goes to the middle, right onto it. So the drop never sees them, and their
+  glass is no longer drawn once they are over the edge (`Overlay::flow`, `sinks`). While some are on their way, the drop lets go.
 - **From pill to panel** one glass passes into the other between two heights (`PANEL`). Only the compositor decides how much of each is seen. The thread's clock
   may be ahead, so it goes on drawing the pill far above that (`FAR`); otherwise there can be a frame with no glass at all.
 - **Brightness.** The picture of the windows is in floats, as a video may be brighter than white. They are divided by what white is on that monitor

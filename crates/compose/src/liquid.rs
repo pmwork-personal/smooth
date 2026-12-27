@@ -603,8 +603,10 @@ impl Liquid {
             let _ = SetEvent(HANDLE(self.wake as _));
         }
     }
-    /// These are the pills now, and this is how they move.
-    pub fn follow(&mut self, pills: &[&Glass]) -> Result<()> {
+    /// These are the pills now, and this is how they move. With each: whether the drop may show it, and whether its glass is still to be drawn. One that
+    /// is out of sight keeps its place on the bar here, and another may have come out right there.
+    pub fn follow(&mut self, all: &[(&Glass, bool, bool)]) -> Result<()> {
+        let pills: Vec<&Glass> = all.iter().map(|p| p.0).collect();
         let things = self.things.Children()?;
         self.pills.retain(|p| {
             let there = pills.iter().any(|g| g.root == p.root);
@@ -626,8 +628,11 @@ impl Liquid {
                 self.pills.push(Dressed { root: g.root.clone(), sheet, lane: free, things: seen });
             }
             g.bare(Some((PANEL.0 * k, PANEL.1 * k)))?;
+            if let Some(p) = self.pills.iter().find(|p| p.root == g.root) {
+                p.things.SetIsVisible(all[i].1)?;
+            }
         }
-        let moves = pills.iter().map(|g| (g.moves(), lane(&self.pills, Some(g)).unwrap_or(0))).map(|((shape, anchor, swell), lane)| (shape, anchor, swell, lane)).collect();
+        let moves = all.iter().filter(|p| p.2).map(|(g, ..)| (g.moves(), lane(&self.pills, Some(g)).unwrap_or(0))).map(|((shape, anchor, swell), lane)| (shape, anchor, swell, lane)).collect();
         self.tell(|w| w.pills = moves);
         Ok(())
     }

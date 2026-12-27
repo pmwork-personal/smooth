@@ -27,6 +27,7 @@ README is still the original's, so where the two disagree, this page is right.
   (`Island::home`).
 - **Each screen can have its own pills.** The main screen decides, and the others follow it. The first pill that is dragged on another screen, or changed for it
   under *Settings → Bar*, gives that screen its own arrangement: which pills, in what order, at which side. It has a button to go back.
+- **The bar hides by itself on one screen and stays on another**, as set for each in the settings of the bar. A change for one never changes the others.
 - **Tray icons are pinned, hidden and sorted for each screen alone.** A new screen begins like the main one; after the first change none of them follows another.
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
 - The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to the
@@ -129,6 +130,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | Do not disturb | `platform/quiet.rs` |
 | Zones | `Zone` in `core/config.rs`, `shell/layout.rs` |
 | Pills of each screen | `Islands`, `Bar::islands` and `arrange_islands` in `core/config.rs`; `display_key` in `shell/state.rs`; `util::connection`; `islands` in `views/settings.rs` |
+| When the bar of each screen hides | `Bar::hides`, `hide_on` and `hide_there` in `core/config.rs`; `hide_on` and `hide_change` in `shell/state.rs`; `hiding` in `views/settings.rs` |
 | Tray icons of each screen | `Tray`, `Bar::tray` and `arrange_tray` in `core/config.rs`; `tray_on`, `tray_change` and `tray_drag_on` in `shell/state.rs` |
 | What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |

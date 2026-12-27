@@ -195,6 +195,10 @@ pub struct Overlay {
     /// Which pill the drop is on, and whether one that is pointed at is still too high for it, on its way back from a panel.
     on: Option<Island>,
     shrinks: bool,
+    /// How much of the bar there was before this.
+    before: Side,
+    /// Until when islands are on their way over the edge, or back, while another one stays.
+    sinks: Option<Instant>,
     /// How often it could not be made. Then the glass stays as it is.
     unmade: u32,
     /// When a panel that opens or closes has come to rest.
@@ -281,6 +285,8 @@ impl Overlay {
             points: None,
             on: None,
             shrinks: false,
+            before: Side::Here,
+            sinks: None,
             unmade: 0,
             rests_at: None,
             wall: None,
@@ -805,7 +811,7 @@ impl Overlay {
             // It was a panel, and is not as low as a pill yet.
             let high = low(&s.what) && s.glass.shape(now).rect.h > s.glass.target().rect.h + 3.0 * k;
             self.shrinks |= high;
-            let over = if !low(&s.what) || high || !self.side.shows(*i) {
+            let over = if !low(&s.what) || high || !self.side.shows(*i) || self.sinks.is_some() {
                 None
             } else if let (Island::Apps, Some(x)) = (*i, self.points) {
                 // Among the apps there are no gaps.
@@ -826,7 +832,8 @@ impl Overlay {
             }
         }
         let opened = self.on.is_some_and(|i| self.bar.iter().any(|b| b.0 == i && !low(&b.1.what)));
-        if aim.is_none() && opened {
+        // It would show the others where they are going to be, and not on their way.
+        if aim.is_none() && (opened || self.sinks.is_some() || self.side == Side::Gone) {
             l.drop_off();
         } else {
             l.drop_to(aim);
@@ -854,8 +861,16 @@ impl Overlay {
     /// Tell how the pills move now.
     fn flow(&mut self) {
         let Some(l) = &mut self.liquid else { return };
+        // While all of them are away nobody looks, and they come back with the picture there is.
+        // Until the last one is over the edge, it is as before.
+        let side = if self.side == Side::Gone && self.hide_at.is_some() { self.before } else { self.side };
+        let away = matches!(side, Side::Pill | Side::Panel);
+        let here = self.bar.iter().map(|(i, s)| {
+            let there = !away || side.shows(*i);
+            (&s.glass, there, there || self.sinks.is_some())
+        });
         // Those on their way out as well.
-        let pills: Vec<_> = self.bar.iter().map(|b| &b.1.glass).chain(self.leaving.iter().filter(|l| l.1.is_some()).map(|l| &l.0.glass)).collect();
+        let pills: Vec<_> = here.chain(self.leaving.iter().filter(|l| l.1.is_some()).map(|l| (&l.0.glass, true, true))).collect();
         if l.follow(&pills).is_err() {
             self.unmade += 1;
             self.liquid = None;
@@ -1236,6 +1251,7 @@ impl Overlay {
         if was == side {
             return;
         }
+        self.before = was;
         if side.shows(Island::Pill) {
             let alone = side == Side::Pill;
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
@@ -1251,6 +1267,9 @@ impl Overlay {
         } else if was == Side::Gone {
             self.wake();
         }
+        // From out of sight nobody sinks.
+        self.sinks = (was != Side::Gone && side != Side::Gone).then(|| Instant::now() + time + Duration::from_millis(60));
+        self.flow();
         self.drip();
         self.mask(st);
     }
@@ -1411,6 +1430,8 @@ impl Overlay {
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             win::visible(self.show, false);
+            // For when they come back.
+            self.flow();
         }
         if self.rests_at.is_some_and(|t| now >= t) {
             self.rests_at = None;
@@ -1420,8 +1441,14 @@ impl Overlay {
         }
         soon(self.rests_at);
         soon(self.hide_at);
+        soon(self.sinks);
         if self.liquid.as_ref().is_some_and(|l| l.has_panes()) {
             self.pane();
+        }
+        if self.sinks.is_some_and(|t| now >= t) {
+            self.sinks = None;
+            self.flow();
+            self.drip();
         }
         if self.shrinks {
             // Nothing else says when it is low enough.

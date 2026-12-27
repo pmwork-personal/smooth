@@ -260,16 +260,7 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.together && st.phone.is_some() {
                 l.toggle(tr("Phone Link"), tr("Your phone next to Start, as Phone Link shows it there"), cfg.bar.phone, |c| c.bar.phone ^= true);
             }
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
-            match cfg.bar.hide {
-                Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
-                Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-                Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
-            }
+            hiding(l);
             l.section(tr("Islands"));
             l.note(tr("Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three."));
             l.toggle(tr("Player in quick settings"), tr("Opens with the network and sound icons"), cfg.home.media, |c| c.home.media ^= true);
@@ -512,14 +503,48 @@ fn rows(l: &mut List, p: Page) {
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 /// Which islands are on the bar, and at which side: for each screen, if there are several.
+/// When the bar hides, on each screen with one.
+fn hiding(l: &mut List) {
+    let st = l.ui.st;
+    let bars: Vec<_> = if st.cfg.bar.all_screens && st.displays.len() > 1 { st.displays.iter().map(|d| (d.monitor, d.size)).collect() } else { vec![(st.main, (0, 0))] };
+    if bars.len() > 1 {
+        l.section(tr("Hide by itself"));
+    }
+    for (n, (monitor, size)) in bars.iter().enumerate() {
+        let now = st.hide_on(*monitor);
+        let all = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+        let items: Vec<_> = all.into_iter().map(|(t, h)| (t.to_string(), h == now, Act::Set(st.hide_change(*monitor, h)))).collect();
+        if bars.len() > 1 {
+            l.choose(&screen_name(n), &format!("{} × {}", size.0, size.1), &items);
+        } else {
+            l.choose(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items);
+        }
+    }
+    let any = |h| bars.iter().any(|b| st.hide_on(b.0) == h);
+    if any(Hide::Never) {
+        l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), st.cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+    }
+    if any(Hide::Covered) {
+        l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume."));
+    } else if any(Hide::Always) {
+        l.note(tr("The pill still comes out for notifications, codes and the volume."));
+    }
+}
+/// What a screen is called, by its place in `State::displays`.
+fn screen_name(n: usize) -> String {
+    if n == 0 {
+        tr("Main screen").into()
+    } else {
+        tr("Screen {}").replace("{}", &(n + 1).to_string())
+    }
+}
 fn islands(l: &mut List) {
     let st = l.ui.st;
     l.section(tr("Which islands, and where"));
     let shown = st.displays.iter().find(|d| d.monitor == st.display).or(st.displays.first());
     let key = shown.and_then(|d| st.display_key(d.monitor)).map(str::to_string);
     if let (Some(d), true) = (shown, st.displays.len() > 1) {
-        let name = |n: usize| if n == 0 { tr("Main screen").to_string() } else { tr("Screen {}").replace("{}", &(n + 1).to_string()) };
-        let items: Vec<_> = st.displays.iter().enumerate().map(|(n, x)| (name(n), x.monitor == d.monitor, Act::Display(x.monitor))).collect();
+        let items: Vec<_> = st.displays.iter().enumerate().map(|(n, x)| (screen_name(n), x.monitor == d.monitor, Act::Display(x.monitor))).collect();
         l.choose(tr("On the bar of"), &format!("{} × {}", d.size.0, d.size.1), &items);
         match key.clone() {
             Some(k) if st.cfg.bar.screens.contains_key(&k) || st.cfg.bar.tray(Some(&k)) != st.cfg.bar.tray(None) => {

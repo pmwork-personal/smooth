@@ -15,7 +15,9 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// The room for one app on the bar, and for the icon of Start.
+pub const SLOT: f32 = 45.0;
+const START_SLOT: f32 = 42.0;
 /// The room of a line between apps.
 pub const LINE: f32 = 9.0;
 /// The sprite of the mark, among those of the apps.
@@ -743,7 +745,7 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn start(f: &mut Flow, st: &State) {
     let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(START_SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
         // The glass that magnifies lies over the apps only.
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: false, holds: vec![] });

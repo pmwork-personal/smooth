@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island, Zone};
+use smooth_core::config::{Agents, AppsOn, Config, Hide, Island, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -767,8 +767,22 @@ impl State {
     /// A change of them, for that screen only.
     pub fn tray_change(&self, monitor: isize, f: impl Fn(&mut smooth_core::config::Tray) + 'static) -> Change {
         let screen = self.display_key(monitor).map(str::to_string);
-        let others: Vec<String> = self.displays.iter().filter(|d| d.monitor != monitor).filter_map(|d| self.display_key(d.monitor)).map(str::to_string).collect();
+        let others = self.others(monitor);
         Rc::new(move |c| c.bar.arrange_tray(screen.as_deref(), &others, &f))
+    }
+    /// When the bar of a screen hides.
+    pub fn hide_on(&self, monitor: isize) -> Hide {
+        self.cfg.bar.hide_on(self.display_key(monitor))
+    }
+    /// A change of that, for that screen only.
+    pub fn hide_change(&self, monitor: isize, to: Hide) -> Change {
+        let screen = self.display_key(monitor).map(str::to_string);
+        let others = self.others(monitor);
+        Rc::new(move |c| c.bar.hide_there(screen.as_deref(), &others, to))
+    }
+    /// The names of all other screens, without the main one.
+    fn others(&self, monitor: isize) -> Vec<String> {
+        self.displays.iter().filter(|d| d.monitor != monitor).filter_map(|d| self.display_key(d.monitor)).map(str::to_string).collect()
     }
     /// The notification icon being dragged on that screen.
     pub fn tray_drag_on(&self, monitor: isize) -> Option<&TrayDrag> {
