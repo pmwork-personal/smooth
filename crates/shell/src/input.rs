@@ -81,6 +81,7 @@ impl App {
             Ev::Release(h, b, x, y) => self.release(h, b, x, y),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => self.let_go(),
+            Ev::Outside => self.outside(),
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Key(k) => self.key_down(k),
             Ev::Char(c) => self.typed(c),
@@ -439,6 +440,10 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if self.is_island(n, slot) && !self.soft && self.panel().is_some_and(|w| !crate::overlay::in_the_middle(w)) {
+                // Between the icons of a pill is beside the panel, too.
+                win::capture(Some(h));
+                self.close(true);
             } else {
                 self.set_field(self.home_field());
             }

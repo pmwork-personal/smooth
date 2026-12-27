@@ -487,6 +487,7 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
         let changed = self.dirty != 0;
+        self.guard();
         if changed {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -1635,6 +1636,17 @@ impl App {
         }
         self.aside();
     }
+    /// While something is open, a click anywhere else on any screen closes it and does nothing more. What is in the middle of the
+    /// screen stays next to other windows, and a menu of another program or something being dragged needs the way free.
+    fn guard(&mut self) {
+        let open = !self.soft && self.panel().is_some_and(|w| !in_the_middle(w)) || self.shown.menu.is_some();
+        let on = open && self.tray_menu.is_none() && self.shown.cargo.is_none() && self.taking.is_none() && !self.run.hands_off;
+        let at = self.shown.panel.as_ref().or(self.shown.menu.as_ref()).map(|p| p.monitor);
+        for s in &mut self.screens {
+            // A video in full screen on another screen is left alone. The keyboard leaving us closes things there.
+            s.guard(on && (at == Some(s.m.id) || !self.covered.contains(&s.m.id)));
+        }
+    }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
         for n in 0..self.screens.len() {
@@ -1656,10 +1668,16 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let used = panel == Some(false) && !shot || panel.is_none() && menu;
+            let stays = self.screens[n].stays(used).filter(|_| away && !full);
+            if let Some(t) = stays {
+                self.at(Tick::Look, t);
+            }
+            let s = &self.screens[n];
             let side = Side::of(Scene {
                 away,
-                revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                revealed: self.revealed == Some(id) || stays.is_some(),
+                used,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
@@ -1923,19 +1941,39 @@ impl App {
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
-        let mine = wins::foreground();
-        if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
-            // The window that was in front may be the one that was just closed.
-            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
-            if let Some(w) = next {
-                wins::activate(w);
-            }
+        if back {
+            self.hand_back();
         }
         self.before = 0;
         if self.game {
             if let Some(screen) = self.screen(p.monitor) {
                 screen.vanish(true);
             }
+        }
+    }
+    /// Return the keyboard to whoever had it.
+    fn hand_back(&mut self) {
+        let mine = wins::foreground();
+        if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
+            // The window that was in front may be the one that was just closed.
+            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
+            if let Some(w) = next {
+                wins::activate(w);
+            }
+        }
+    }
+    /// A click beside everything of ours.
+    pub fn outside(&mut self) {
+        let alone = self.soft || self.panel().is_none_or(in_the_middle);
+        if alone {
+            // Only the menu was open, or it belongs to something that stays.
+            self.close_menu();
+            if self.shown.panel.is_none() {
+                self.hand_back();
+                self.before = 0;
+            }
+        } else {
+            self.close(true);
         }
     }
     pub fn forget_password(&mut self) {

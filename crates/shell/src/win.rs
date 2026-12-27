@@ -40,6 +40,8 @@ pub enum Ev {
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
+    /// Pressed on the desktop or another window while a guard is up.
+    Outside,
     Wheel(isize, i32, i32, i32),
     Key(u16),
     Char(char),
@@ -285,13 +287,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+const GUARD: PCWSTR = w!("SmoothShellGuard");
 
 pub fn register() -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
-            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+        let kinds: [(PCWSTR, WNDPROC); 3] = [(CLASS, Some(proc)), (HOST, Some(proc)), (GUARD, Some(guard_proc))];
+        for (name, answers) in kinds {
+            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: answers, hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -343,6 +347,51 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+/// An invisible window over a whole screen, below the bar and above everything else. While something is open it takes the clicks
+/// that are meant to close it. It is not the input window made larger: that one has the keyboard, and what has the keyboard and
+/// covers the screen is taken for a program in full screen.
+pub fn guard(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        let g = CreateWindowExW(style, GUARD, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetPropW(g, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        Ok(id(g))
+    }
+}
+/// Put the guard up right below `input`, or take it down. With a button held on it, it stays until that is let go: the window
+/// behind would get the other half of the click.
+pub fn guarding(g: isize, input: isize, on: bool) {
+    unsafe {
+        SetWindowLongPtrW(hwnd(g), GWLP_USERDATA, on as isize);
+        if on {
+            let _ = SetWindowPos(hwnd(g), Some(hwnd(input)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        } else if GetCapture() != hwnd(g) {
+            let _ = ShowWindow(hwnd(g), SW_HIDE);
+        }
+    }
+}
+unsafe extern "system" fn guard_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDBLCLK | WM_MBUTTONDBLCLK => {
+                SetCapture(h);
+                push(Ev::Outside);
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
+                let _ = ReleaseCapture();
+            }
+            WM_CAPTURECHANGED => {
+                if GetWindowLongPtrW(h, GWLP_USERDATA) == 0 {
+                    let _ = ShowWindow(h, SW_HIDE);
+                }
+            }
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            _ => return DefWindowProcW(h, m, w, l),
+        }
+        LRESULT(0)
     }
 }
 /// Move and resize a window without activating or redrawing it.
@@ -502,6 +551,34 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_guard_keeps_both_halves_of_a_click() {
+        unsafe {
+            register().unwrap();
+            // Far from any screen.
+            let (show, input) = pair(-30000, -30000, 200, 100).unwrap();
+            let g = guard(-30000, -30000, 200, 100).unwrap();
+            let up = || IsWindowVisible(hwnd(g)).as_bool();
+            let send = |m| SendMessageW(hwnd(g), m, None, None);
+            while next().is_some() {}
+            assert!(!up());
+            guarding(g, input, true);
+            assert!(up());
+            // It must not have the keyboard, or it is taken for a program in full screen.
+            assert_ne!(GetForegroundWindow(), hwnd(g));
+            send(WM_LBUTTONDOWN);
+            assert_eq!(next(), Some(Ev::Outside));
+            guarding(g, input, false);
+            assert!(up(), "the button is still held");
+            send(WM_LBUTTONUP);
+            assert!(!up() && next().is_none());
+            // Without a click it goes at once.
+            guarding(g, input, true);
+            guarding(g, input, false);
+            assert!(!up());
+            [g, input, show].into_iter().for_each(destroy);
+        }
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

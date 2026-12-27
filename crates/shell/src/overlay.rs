@@ -68,6 +68,24 @@ pub fn panel_owner(w: &What) -> Option<Island> {
 fn holds_the_bar(w: &What) -> bool {
     matches!(w, What::Widget(_)) || panel_owner(w).is_some() && !matches!(w, What::Shot)
 }
+/// How long a bar that hides stays after something of it was closed.
+const STAY: Duration = Duration::from_secs(1);
+/// Whoever has just closed something may want the next thing on the bar, so it does not leave at once.
+#[derive(Default)]
+struct Stay {
+    used: bool,
+    until: Option<Instant>,
+}
+impl Stay {
+    fn until(&mut self, used: bool, now: Instant) -> Option<Instant> {
+        if std::mem::replace(&mut self.used, used) && !used {
+            self.until = Some(now + STAY);
+        }
+        self.until = self.until.filter(|t| *t > now);
+        self.until
+    }
+}
+
 /// The whole row of the bar, from one side of the screen to the other.
 fn row(edge: Edge, w: f32, h: f32) -> Rect {
     rect(0.0, if edge == Edge::Bottom { h - layout::STRIP } else { 0.0 }, w, layout::STRIP)
@@ -192,17 +210,21 @@ pub struct Overlay {
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     hide_at: Option<Instant>,
+    /// Takes the clicks beside what is open, and whether it is up.
+    guard: (isize, bool),
+    stay: Stay,
 }
 
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
-        Self::inside(gfx, st, m, show, input).inspect_err(|_| {
+        let made = win::guard(m.x, m.y, m.w, m.h).and_then(|guard| Self::inside(gfx, st, m, show, input, guard).inspect_err(|_| win::destroy(guard)));
+        made.inspect_err(|_| {
             win::destroy(input);
             win::destroy(show);
         })
     }
-    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize, guard: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
@@ -267,6 +289,8 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             hide_at: None,
+            guard: (guard, false),
+            stay: Stay::default(),
         };
         win::visible(show, true);
         win::visible(input, true);
@@ -932,6 +956,16 @@ impl Overlay {
         win::raise(self.show);
         win::raise(self.input);
     }
+    /// Let the whole screen take clicks, to close what is open.
+    pub fn guard(&mut self, on: bool) {
+        if std::mem::replace(&mut self.guard.1, on) != on {
+            win::guarding(self.guard.0, self.input, on);
+        }
+    }
+    /// Something of the bar is open here, or not: until when does the bar stay after that?
+    pub fn stays(&mut self, used: bool) -> Option<Instant> {
+        self.stay.until(used, Instant::now())
+    }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     pub fn keep_off(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.kept_off, on) != on {
@@ -1090,6 +1124,7 @@ impl Drop for Overlay {
         self.strip = None;
         crate::uia::forget(self.input);
         crate::drop::refuse(self.input);
+        win::destroy(self.guard.0);
         win::destroy(self.input);
         win::destroy(self.show);
     }
@@ -1188,6 +1223,19 @@ mod tests {
         assert_eq!(row(Edge::Bottom, 1920.0, 1080.0).bottom(), 1080.0);
         assert!(row(Edge::Bottom, 1920.0, 1080.0).contains(700.0, 1079.0) && !row(Edge::Bottom, 1920.0, 1080.0).contains(700.0, 900.0));
         assert!(row(Edge::Top, 1920.0, 1080.0).contains(700.0, 1.0));
+    }
+    #[test]
+    fn the_bar_stays_a_second_after_something_was_closed() {
+        let (mut s, t) = (Stay::default(), Instant::now());
+        let later = |ms| t + Duration::from_millis(ms);
+        // Nothing was open.
+        assert_eq!(s.until(false, t), None);
+        assert_eq!(s.until(true, t), None);
+        assert_eq!(s.until(false, later(100)), Some(later(1100)));
+        // Looking again does not make it longer.
+        assert_eq!(s.until(false, later(600)), Some(later(1100)));
+        assert_eq!(s.until(false, later(1100)), None);
+        assert_eq!(s.until(false, later(5000)), None);
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

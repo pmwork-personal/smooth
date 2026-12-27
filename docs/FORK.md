@@ -23,7 +23,10 @@ README is still the original's, so where the two disagree, this page is right.
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
   (`Island::home`).
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
-- While a panel is open, clicks on empty places of the bar belong to the bar. They close the panel and do not reach the window behind.
+- **While something is open, a click anywhere else closes it** and does nothing more: on the desktop, on another window, on another screen, between the
+  icons of a pill. An invisible window takes it (`win::guard`). Not for previews, the settings and the switcher, and not over a video in full screen on
+  another screen.
+- A bar that hides stays one second after something of it was closed (`overlay::Stay`).
 
 ### Panels
 
