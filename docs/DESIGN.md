@@ -276,9 +276,10 @@ messages, or run as administrator and are not reached. Two things bring theirs b
    4, 8, 16, 32 and 90 seconds after the start. Whoever is missing is first asked by itself. By the next time the icon is taken in as it is: how the program wants to be
    told of a click is known from an earlier run, as `tray.json` also keeps those that are not there now. If it was never seen, a click opens the program.
 
-Those that are not on the bar wait in a panel above it. That panel is the status island with more on it, not another page: its last row is painted by the
-same code, and the glass only uncovers what is above. An icon is dragged from one row to the other, or within one, and is shown where it would go
-(`State::tray_drag`). What the rows are, and what is remembered, is worked out in `core/tray.rs`.
+Those that are not on the bar wait in a card above the arrow (`Quick::Icons`). It always floats, whatever the settings say about panels. An icon is dragged from
+one to the other, or within either, and is shown where it would go (`State::tray_drag`). The card and the bar are two surfaces, so the icon changes from one to
+the other halfway between them: it is taken off the old one and put on the new one in the same refresh, at the pointer, without fading (`Overlay::hold_tray`).
+The card has room for it from the start, so nothing moves when it is let go of. What the rows are, and what is remembered, is worked out in `core/tray.rs`.
 
 ## Limits and faces
 

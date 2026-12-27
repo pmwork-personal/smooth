@@ -723,9 +723,13 @@ impl Glass {
         if time.is_zero() {
             return Ok(());
         }
-        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        self.leaves_to(from)?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
         zoom(&self.root, Some(0.93), 1.0, time)
+    }
+    /// The point it shrinks to in `pop_out`. Without one that is the corner of the screen.
+    pub fn leaves_to(&self, at: (f32, f32)) -> Result<()> {
+        self.root.SetCenterPoint(Vector3 { X: at.0, Y: at.1, Z: 0.0 })
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {

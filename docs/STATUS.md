@@ -9,6 +9,8 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 
 | Change | State |
 |---|---|
+| Each screen can have its own pills, in its own order and at its own sides, and has its own tray icons | In daily use |
+| The arrow opens the tray icons in a card of its own; a folder of the bar opens where it was clicked; Start slides over instead of hiding a pill | In daily use |
 | Tray icons that programs do not send again are remembered, or found at Explorer | In daily use. What happens after signing in is still to be seen |
 | The rim of the Start pill rises under the pointer; no dead places in pills | In daily use |
 | Searching folds the phone and the notifications away | In daily use |

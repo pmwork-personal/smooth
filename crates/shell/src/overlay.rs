@@ -46,8 +46,8 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    // An open folder is the bar itself, not something next to it.
-    if st.cfg.bar.floating_panels && !matches!(w, What::AppFolder(_)) {
+    // An open folder is the bar itself, not something next to it. The notification icons are a card above their arrow.
+    if st.cfg.bar.floating_panels && !matches!(w, What::AppFolder(_)) || *w == What::Quick(Quick::Icons) {
         None
     } else {
         panel_owner(w)
@@ -143,8 +143,8 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
-    pub held: Option<(Island, f32)>,
+    /// An island under the pointer while it is being dragged, on which screen, and the pointer's place.
+    pub held: Option<(isize, Island, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -462,7 +462,14 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        // An open folder is where it was clicked, so the pointer is in it already. There it stays, whatever happens to the row meanwhile.
+        let spot = panel.as_ref().and_then(|p| {
+            let (What::AppFolder(id), s) = (&p.what, self.surface(Slot::Bar(Island::Apps))?) else { return None };
+            let find = |f: &dyn Fn(&&Spot) -> bool| s.page.out.spots.iter().find(f).map(|b| b.r.cx() + s.rect.x);
+            let more = |b: &&Spot| matches!(b.act, Act::Toggle(What::Widget(Island::Apps)));
+            Some(find(&|b| b.drag.as_ref() == Some(id)).or_else(|| find(&more)).unwrap_or(s.rect.cx()))
+        });
+        let mut places = layout::islands_at(st, &sh, &mut self.ctx, grown, spot);
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -476,7 +483,7 @@ impl Overlay {
         }
         if self.alone {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = match layout::zone_of(st, Island::Pill) {
+                p.1.x = match layout::zone_of(st, self.m.id, Island::Pill) {
                     Zone::Left => layout::MARGIN,
                     Zone::Middle => ((self.ctx.w - p.1.w) / 2.0).round(),
                     Zone::Right => self.ctx.w - layout::MARGIN - p.1.w,
@@ -484,7 +491,8 @@ impl Overlay {
             }
         }
         let mut landing = None;
-        if let Some((i, x)) = shown.held {
+        let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
+        if let Some((i, x)) = held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 landing = Some(p.1);
                 p.1.x = x - p.1.w / 2.0;
@@ -498,7 +506,7 @@ impl Overlay {
         let bottom = st.cfg.bar.edge == Edge::Bottom;
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         // What is at a side grows and shrinks away from it, so what is on that end stays where it is.
-        let side = |i| match layout::zone_of(st, i) {
+        let side = |i| match layout::zone_of(st, self.m.id, i) {
             Zone::Left => 0.0,
             Zone::Middle => 0.5,
             Zone::Right => 1.0,
@@ -518,15 +526,16 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    if s.what == What::Hub && what == What::Hub {
+                    if s.what == What::Hub && what == What::Hub || folder(&s.what) || folder(&what) {
                         // Its sides come and go. What is between them must not move meanwhile, so that is where it is held.
                         if s.rect.w != r.w {
                             s.glass.set_anchor(((r.x - s.rect.x) / (s.rect.w - r.w)).clamp(0.0, 1.0), edge.1)?;
                         }
-                    } else {
+                    } else if *i != Island::Apps || s.rect.w != r.w {
+                        // The row of apps may still be on its way back from a folder, and would stop short.
                         s.glass.set_anchor(side(*i), edge.1)?;
                     }
-                    let held = shown.held.is_some_and(|h| h.0 == *i);
+                    let held = held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
@@ -916,6 +925,45 @@ impl Overlay {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
 
+    /// Where the card with the notification icons is, if it is open.
+    fn tray_card(&self) -> Option<Rect> {
+        self.pop.as_ref().filter(|s| s.what == What::Quick(Quick::Icons)).map(|s| s.rect)
+    }
+    /// Where a dragged notification icon would go with the pointer there: on the bar, or in the card above it.
+    pub fn tray_drag(&self, st: &State, key: &str, x: f32, y: f32) -> Option<TrayDrag> {
+        let bar = self.island(Island::Status)?;
+        let to_bar = self.tray_card().is_none_or(|c| views::on_the_bar(c, bar, y));
+        let s = self.surface(tray_slot(to_bar))?;
+        let (lx, ly) = (x - s.rect.x, y - s.rect.y);
+        let away = to_bar && arrow(&s.page.out.spots, key).is_some_and(|r| lx < r.right());
+        let before = |r: &Rect| if to_bar { r.cx() < lx } else { r.bottom() <= ly || r.y <= ly && r.cx() < lx };
+        let at = s.page.out.spots.iter().filter(|p| p.drag.as_ref().is_some_and(|k| k != key) && before(&p.r)).count();
+        let (columns, rows) = st.tray_drag.as_ref().map_or_else(|| views::icon_grid_with(st, self.m.id, key), |d| (d.columns, d.rows));
+        Some(TrayDrag { monitor: self.m.id, key: key.into(), to_bar, at, away, columns, rows })
+    }
+    /// Put the dragged icon under the pointer, on the glass it belongs to now. `painted`: that glass has it already, so the other one can
+    /// forget about it.
+    pub fn hold_tray(&mut self, st: &State, motion: Motion, (x, y): (f32, f32), painted: bool) {
+        let Some(d) = &st.tray_drag else { return };
+        let (key, scale) = (format!("tray:{}", d.key), self.scale);
+        // Without the card there is only the one row.
+        let closed = self.tray_card().is_none();
+        let _ = self.with(st, motion, tray_slot(d.to_bar), |_, s| {
+            let (lx, ly, w, h) = (x - s.rect.x, y - s.rect.y, s.rect.w, s.rect.h);
+            let (lx, ly) = if closed { (lx.clamp(16.0, (w - 16.0).max(16.0)), h / 2.0) } else { (lx, ly) };
+            s.page.held = Some(key.clone());
+            s.page.carry_to(&key, lx, ly, scale)
+        });
+        if painted {
+            let _ = self.with(st, motion, tray_slot(!d.to_bar), |_, s| s.page.held = None);
+        }
+    }
+    pub fn drop_tray(&mut self) {
+        for s in self.bar.iter_mut().filter(|b| b.0 == Island::Status).map(|b| &mut b.1).chain(&mut self.pop) {
+            s.page.held = None;
+        }
+    }
+
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
@@ -1183,6 +1231,22 @@ impl Drop for Overlay {
     }
 }
 
+/// The glass a notification icon is on: the bar, or the card above it.
+fn tray_slot(on_bar: bool) -> Slot {
+    if on_bar {
+        Slot::Bar(Island::Status)
+    } else {
+        Slot::Pop
+    }
+}
+/// Where the arrow to the notification icons is, for an icon that is being dragged. Behind them can be a number that opens
+/// the same panel.
+fn arrow(spots: &[Spot], dragged: &str) -> Option<Rect> {
+    let first = spots.iter().filter(|s| matches!(s.act, Act::Tray(_)) && s.drag.as_deref() != Some(dragged)).map(|s| s.r.x).reduce(f32::min);
+    let opens = |s: &&Spot| matches!(s.act, Act::Toggle(What::Quick(Quick::Icons)));
+    spots.iter().find(opens).map(|s| s.r).filter(|r| first.is_none_or(|x| r.x < x))
+}
+
 /// Is this a panel at the bar? One that has grown out of its island is kept in the place of the island.
 fn beside_the_bar(s: Slot, what: &What) -> bool {
     matches!(s, Slot::Pop | Slot::Bar(_)) && !matches!(what, What::Island(_))
@@ -1261,6 +1325,7 @@ mod tests {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
+            assert_eq!(grows_from(&st, &What::Quick(Quick::Icons)), None);
             assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
         }
     }

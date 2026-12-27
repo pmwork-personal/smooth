@@ -498,6 +498,11 @@ impl App {
             s.warm(matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input), self.motion);
         }
         if changed {
+            // The arrow shows whether its panel is open.
+            let open = self.shown.panel.as_ref().filter(|p| p.what == What::Quick(Quick::Icons)).map(|p| p.monitor);
+            if std::mem::replace(&mut self.st.tray_open, open) != open {
+                self.dirty |= topic::TRAY;
+            }
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
@@ -552,6 +557,7 @@ impl App {
                 self.to.loader.load(k, window);
             }
         }
+        self.tray_painted();
         self.check_focus();
         self.demand();
         crate::uia::publish(self);
@@ -565,7 +571,7 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let stats = widget.is_some_and(|i| measured(&i)) || bar && Island::ALL.iter().any(|i| measured(i) && self.st.cfg.bar.shows(*i));
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -636,12 +642,12 @@ impl App {
                     _ => None,
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let disk_bar = bar && self.st.cfg.bar.shows(Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     // Without an answer its island would go, so this does not depend on the bar being there.
-                    gpu: widget == Some(Island::Gpu) || self.st.cfg.bar.order.contains(&Island::Gpu),
+                    gpu: widget == Some(Island::Gpu) || self.st.cfg.bar.shows(Island::Gpu),
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -755,7 +761,7 @@ impl App {
             }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
-                self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
+                self.after(Tick::Limits, if self.st.cfg.bar.shows(Island::Ai) { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
                 let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
@@ -1385,6 +1391,7 @@ impl App {
         }
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
+        self.st.displays = self.screens.iter().map(|s| Display { monitor: s.m.id, key: util::connection(&s.m.name), size: (s.m.w, s.m.h) }).collect();
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -1819,7 +1826,7 @@ impl App {
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             // These share their island with something else, and open above themselves.
-            let by_button = matches!(what, What::Widget(Island::Cpu | Island::Memory)) || self.st.cfg.bar.floating_panels && crate::overlay::panel_owner(&what).is_some();
+            let by_button = matches!(what, What::Widget(Island::Cpu | Island::Memory) | What::Quick(Quick::Icons)) || self.st.cfg.bar.floating_panels && crate::overlay::panel_owner(&what).is_some();
             if !by_button {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
@@ -1930,6 +1937,8 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                // Whoever opens them on a screen most likely means that one.
+                self.st.display = self.st.monitor;
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -2433,7 +2442,7 @@ impl App {
             }
             crate::search::pins_changed(&mut self.st);
         }
-        if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
+        if (was.bar.shows(Island::Disk) != now.bar.shows(Island::Disk) || was.bar.disk != now.bar.disk) && now.bar.shows(Island::Disk) {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {

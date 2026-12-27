@@ -44,7 +44,7 @@ pub enum Grab {
     /// An island, and how far from its middle it is held.
     Island(Island, f32),
     /// A notification icon on its way to or from the bar.
-    Tray(String, Slot, isize),
+    Tray(String, isize),
     /// Something pinned in Start on its way to another place there.
     Pin(String, Slot),
     /// A window hanging on the pointer by its picture.
@@ -166,7 +166,7 @@ impl App {
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
-                        self.grab = Grab::Tray(key, slot, h);
+                        self.grab = Grab::Tray(key, h);
                         self.drag_tray(n, x, y);
                     }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
@@ -582,7 +582,7 @@ impl App {
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => self.drop_island(),
             Grab::Pin(id, slot) => self.drop_pin(n, &id, slot, x, y),
-            Grab::Tray(_, slot, _) => self.drop_tray(n, slot, true),
+            Grab::Tray(..) => self.drop_tray(n, true),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -617,9 +617,9 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Tray(_, slot, win) => {
+            Grab::Tray(_, win) => {
                 if let Some(n) = self.index(win) {
-                    self.drop_tray(n, slot, false);
+                    self.drop_tray(n, false);
                 }
             }
             Grab::Pin(..) => {
@@ -762,46 +762,35 @@ impl App {
     }
     /// The icon follows the pointer, and the others make room where it would go.
     fn drag_tray(&mut self, n: usize, x: f32, y: f32) {
-        let Grab::Tray(key, slot, _) = &self.grab else { return };
-        let (key, slot, scale) = (key.clone(), *slot, self.screens[n].scale);
-        let Some(s) = self.screens[n].surface(slot) else { return };
-        let (lx, ly, w, h) = (x - s.rect.x, y - s.rect.y, s.rect.w, s.rect.h);
-        // Without the panel there is only the one row, and no glass to paint on outside of it.
-        let closed = self.is_island(n, slot);
-        let (lx, ly) = if closed { (lx.clamp(16.0, (w - 16.0).max(16.0)), h / 2.0) } else { (lx, ly) };
-        let to_bar = closed || crate::views::on_the_bar(&self.st, ly, h);
-        let away = to_bar && arrow(&s.page.out.spots, &key).is_some_and(|r| lx < r.right());
-        let before = |r: &Rect| if to_bar { r.cx() < lx } else { r.bottom() <= ly || r.y <= ly && r.cx() < lx };
-        let others = s.page.out.spots.iter().filter(|p| p.drag.as_ref().is_some_and(|k| *k != key));
-        let at = others.filter(|p| crate::views::on_the_bar(&self.st, p.r.cy(), h) == to_bar && before(&p.r)).count();
-        let (columns, rows) = match &self.st.tray_drag {
-            Some(d) => (d.columns, d.rows),
-            // Room for one more, from the start.
-            None => (crate::views::icon_columns(w), crate::views::icon_grid(&self.st, w).1.max((crate::views::bar::tray_rows(&self.st).0.len() + 1).div_ceil(crate::views::icon_columns(w)))),
-        };
-        let now = Some(TrayDrag { key: key.clone(), to_bar, at, away, columns, rows });
-        if self.st.tray_drag != now {
-            self.st.tray_drag = now;
+        let Grab::Tray(key, _) = &self.grab else { return };
+        let Some(now) = self.screens[n].tray_drag(&self.st, key, x, y) else { return };
+        if self.st.tray_drag.as_ref() != Some(&now) {
+            self.st.tray_drag = Some(now);
             self.dirty |= topic::TRAY;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| {
-            let key = format!("tray:{key}");
-            s.page.held = Some(key.clone());
-            s.page.carry_to(&key, lx, ly, scale)
-        });
+        self.screens[n].hold_tray(&self.st, self.motion, (x, y), false);
+    }
+    /// The glass it is on now has just got it, and does not know yet where the pointer is.
+    pub fn tray_painted(&mut self) {
+        let Grab::Tray(_, win) = &self.grab else { return };
+        if let Some(n) = self.index(*win) {
+            let at = self.screens[n].desktop_point(self.last.0, self.last.1);
+            self.screens[n].hold_tray(&self.st, self.motion, at, true);
+        }
     }
     /// Let go of it: it stays there, or goes back to where it was.
-    fn drop_tray(&mut self, n: usize, slot: Slot, keep: bool) {
+    fn drop_tray(&mut self, n: usize, keep: bool) {
         if let Some(d) = self.st.tray_drag.as_mut().filter(|d| d.away) {
             (d.to_bar, d.at) = (false, usize::MAX);
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |_, s| s.page.held = None);
-        let (loose, pinned) = crate::views::bar::tray_rows(&self.st);
+        self.screens[n].drop_tray();
+        let (loose, pinned) = crate::views::bar::tray_rows(&self.st, self.screens[n].m.id);
         let keys = |v: Vec<usize>| -> Vec<String> { v.into_iter().map(|i| self.st.tray[i].pin_key.clone()).collect() };
         let (loose, pinned) = (keys(loose), keys(pinned));
         self.dirty |= topic::TRAY;
         if self.st.tray_drag.take().is_some() && keep {
-            self.set(|c| smooth_core::tray::settle(&mut c.bar.tray_pins, &mut c.bar.tray_order, &mut c.bar.tray_all, &loose, &pinned));
+            let change = self.st.tray_change(self.screens[n].m.id, move |t| smooth_core::tray::settle(&mut t.pins, &mut t.order, &mut t.all, &loose, &pinned));
+            self.set(|c| change(c));
         }
     }
     /// The pin follows the pointer, and the others make room.
@@ -901,40 +890,45 @@ impl App {
             return;
         }
         let Some(w) = self.screens[n].island(i).map(|r| r.w) else { return };
-        let width = self.screens[n].ctx.w;
+        let ctx = self.screens[n].ctx;
+        let (width, mon) = (ctx.w, ctx.monitor);
         // It stays on the screen, whole.
         let end = crate::layout::MARGIN + w / 2.0;
         let x = x.clamp(end, (width - end).max(end));
-        let mut order = self.st.cfg.bar.order.clone();
+        let mut order = self.st.order_on(mon).to_vec();
         let mut others: Vec<(Island, f32)> = self.screens[n].bar.iter().filter(|b| b.0 != i).map(|b| (b.0, b.1.rect.w)).collect();
-        let place = |k: Island| self.st.cfg.bar.order.iter().position(|o| *o == k);
+        let place = |k: Island| self.st.order_on(mon).iter().position(|o| *o == k);
         others.sort_by_key(|o| place(o.0));
-        let there = |z: Zone| -> Vec<Island> { others.iter().map(|o| o.0).filter(|o| crate::layout::zone_of(&self.st, *o) == z).collect() };
-        let now = |z: Zone| (crate::layout::zone_of(&self.st, i) == z).then(|| there(z).iter().filter(|o| place(**o) < place(i)).count());
-        let (zone, at) = crate::layout::aim(&self.st, width, &others, x, w, now);
+        let there = |z: Zone| -> Vec<Island> { others.iter().map(|o| o.0).filter(|o| crate::layout::zone_of(&self.st, mon, *o) == z).collect() };
+        let now = |z: Zone| (crate::layout::zone_of(&self.st, mon, i) == z).then(|| there(z).iter().filter(|o| place(**o) < place(i)).count());
+        let (zone, at) = crate::layout::aim(&self.st, ctx, &others, x, w, now);
         // In the list it goes next to those it will stand next to.
         let mates = there(zone);
         order.retain(|o| *o != i);
         let next = mates.get(at).and_then(|k| order.iter().position(|o| o == k));
         let last = mates.last().and_then(|k| order.iter().position(|o| o == k)).map(|k| k + 1);
         order.insert(next.or(last).unwrap_or(order.len()), i);
-        self.st.moving = Some((i, zone));
-        self.shown.held = Some((i, x));
+        self.st.moving = Some((mon, i, zone));
+        self.shown.held = Some((mon, i, x));
         self.dirty |= topic::VIEW;
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        if order != self.st.order_on(mon) {
+            self.arrange(mon, |b| b.order = order);
         }
     }
     fn drop_island(&mut self) {
         self.shown.held = None;
         self.dirty |= topic::VIEW;
-        let Some((i, zone)) = self.st.moving.take() else { return };
-        if self.st.cfg.bar.zones.get(&i).copied().unwrap_or(i.home()) != zone {
-            self.set(|c| {
-                c.bar.zones.insert(i, zone);
-                c.bar.zones.retain(|i, z| *z != i.home());
+        let Some((mon, i, zone)) = self.st.moving.take() else { return };
+        if crate::layout::zone_of(&self.st, mon, i) != zone {
+            self.arrange(mon, |b| {
+                b.zones.insert(i, zone);
             });
         }
+    }
+    /// Change the islands of one screen. Screens that are like the main one follow it.
+    fn arrange(&mut self, monitor: isize, f: impl FnOnce(&mut smooth_core::config::Islands)) {
+        let screen = self.st.display_key(monitor).map(str::to_string);
+        self.set(|c| c.bar.arrange_islands(screen.as_deref(), f));
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
@@ -1663,14 +1657,6 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
         }
         None => true,
     }
-}
-
-/// Where the arrow to the notification icons is, for an icon that is being dragged. Behind them can be a number that opens
-/// the same panel.
-fn arrow(spots: &[crate::ui::Spot], dragged: &str) -> Option<Rect> {
-    let first = spots.iter().filter(|s| matches!(s.act, Act::Tray(_)) && s.drag.as_deref() != Some(dragged)).map(|s| s.r.x).reduce(f32::min);
-    let opens = |s: &&crate::ui::Spot| matches!(s.act, Act::Toggle(What::Quick(Quick::Icons)));
-    spots.iter().find(opens).map(|s| s.r).filter(|r| first.is_none_or(|x| r.x < x))
 }
 
 #[cfg(test)]

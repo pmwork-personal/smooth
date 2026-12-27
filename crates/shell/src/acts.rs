@@ -486,6 +486,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::TrayIcons(monitor) => self.open(What::Quick(Quick::Tray), Some(monitor), None),
+            Act::Display(monitor) => {
+                self.st.display = monitor;
+                self.dirty |= topic::VIEW;
+            }
             Act::WindowsExplorer => {
                 self.expect();
                 self.close(false);

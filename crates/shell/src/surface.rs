@@ -878,7 +878,8 @@ impl Page {
                             go(holder, h!("Offset.Y"), Some(old.y + moved.1), r.y, on, Duration::ZERO)?;
                         }
                     }
-                    if fresh && !first {
+                    // One that is dragged here from another glass has been in sight all along.
+                    if fresh && !first && self.held.as_deref() != Some(&s.key) {
                         // Not before the glass has got there.
                         let after = if (moved.1 > 0.0 || beyond) && nest.is_none() { cx.motion.content_in() } else { Duration::ZERO };
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), after)?;
@@ -891,19 +892,35 @@ impl Page {
         }
         let out = cx.motion.popover();
         for (key, l) in old {
+            if let (true, Some((holder, _))) = (self.held.as_ref() == Some(&key), &l.pic) {
+                // Still in the hand, but on another glass.
+                kids.Remove(holder)?;
+                continue;
+            }
             // What is in a folder now goes into it.
             let into = list.iter().find(|s| s.holds.contains(&key)).map(|s| px(s.r, k));
             let out = if into.is_some() { out * 2 } else { out };
             let v: Visual = match (&l.pic, &l.dot) {
                 (Some((holder, p)), _) => {
+                    // From where it is on the screen, not on the page.
+                    let own = px(l.sprite.r, k);
+                    let from = (own.x + moved.0, own.y + moved.1);
                     if let Some(r) = into {
-                        let own = px(l.sprite.r, k);
-                        glide(holder, r.cx() - own.w / 2.0, r.cy() - own.h / 2.0, cx.motion.follow())?;
+                        go(holder, h!("Offset.X"), Some(from.0), r.cx() - own.w / 2.0, cx.motion.follow(), Duration::ZERO)?;
+                        go(holder, h!("Offset.Y"), Some(from.1), r.cy() - own.h / 2.0, cx.motion.follow(), Duration::ZERO)?;
+                    } else if moved != (0.0, 0.0) {
+                        glide(holder, from.0, from.1, None)?;
                     }
                     zoom(&p.visual, None, 0.4, out)?;
                     holder.cast()?
                 }
-                (_, Some(d)) => d.visual.cast()?,
+                (_, Some(d)) => {
+                    if moved != (0.0, 0.0) {
+                        let r = px(l.sprite.r, k);
+                        d.go(r.offset(moved.0, moved.1), r.h / 2.0, None, Duration::ZERO)?;
+                    }
+                    d.visual.cast()?
+                }
                 _ => continue,
             };
             fade(&v, None, 0.0, out, Duration::ZERO)?;
@@ -1356,6 +1373,8 @@ impl Surface {
     }
     /// Run out of a point like a drop. It has to be the anchor.
     pub fn drop_in(&self, cx: &Cx, at: (f32, f32)) -> Result<()> {
+        // There it goes again when it is closed.
+        self.glass.leaves_to((at.0 * cx.scale, at.1 * cx.scale))?;
         let Some(both) = cx.motion.drip() else { return self.glass.show() };
         let (ax, ay) = self.glass.anchor();
         let d = DROP.min(self.rect.w).min(self.rect.h);

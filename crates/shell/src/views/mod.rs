@@ -152,8 +152,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        // The panel is the bar with more on it: only that is uncovered.
-        What::Island(I::Status) | What::Quick(Quick::Icons) => (format!("status{}", st.music().map_or("", |t| t.title.as_str())), String::new()),
+        What::Island(I::Status) => (format!("status{}", st.music().map_or("", |t| t.title.as_str())), String::new()),
         // An open folder is the bar with less on it, and its pictures come out of the folder.
         What::Island(I::Apps) | What::AppFolder(_) => ("apps".into(), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
@@ -186,7 +185,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
-        What::Quick(Quick::Icons) => quick::icons_size(st, sh, ctx),
+        What::Quick(Quick::Icons) => quick::icons_size(st, sh, ctx.monitor),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
@@ -199,11 +198,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    use smooth_core::config::Island::{Apps, Status};
+    use smooth_core::config::Island::Apps;
     match (a, b) {
         (What::Island(Apps), What::AppFolder(_)) | (What::AppFolder(_), What::Island(Apps)) => true,
         (What::Tip(a), What::Tip(b)) => swatch(a).is_some() && swatch(b).is_some(),
-        (What::Island(Status), What::Quick(Quick::Icons)) | (What::Quick(Quick::Icons), What::Island(Status)) => true,
         _ => false,
     }
 }
@@ -213,14 +211,14 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 pub use home::month_fits;
-pub use quick::{icon_columns, icon_grid, on_the_bar, ROUND};
+pub use quick::{icon_grid_with, on_the_bar, ROUND};
 
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
         What::Island(_) | What::AppFolder(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
-        What::StartFolder(_) => 24.0,
+        What::StartFolder(_) | What::Quick(Quick::Icons) => 24.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Windows(_) => 24.0,
@@ -277,6 +275,41 @@ pub fn body(ui: &mut Ui, w: &What, right: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn between_the_card_and_the_bar_the_nearer_one_counts() {
+        let bar = smooth_core::rect(100.0, 309.0, 500.0, 40.0);
+        let above = smooth_core::rect(80.0, 195.0, 224.0, 104.0);
+        assert!(!on_the_bar(above, bar, 200.0) && !on_the_bar(above, bar, 303.0));
+        assert!(on_the_bar(above, bar, 305.0) && on_the_bar(above, bar, 400.0));
+        // With the bar at the top it is the other way round.
+        let (bar, below) = (smooth_core::rect(100.0, 8.0, 500.0, 40.0), smooth_core::rect(80.0, 58.0, 224.0, 104.0));
+        assert!(on_the_bar(below, bar, 5.0) && on_the_bar(below, bar, 52.0));
+        assert!(!on_the_bar(below, bar, 54.0) && !on_the_bar(below, bar, 150.0));
+    }
+    #[test]
+    fn the_card_keeps_its_size_when_an_icon_is_let_go_of() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for i in 0..12 {
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = format!("app:{i}");
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+            st.tray.push(icon);
+        }
+        st.cfg.bar.tray_pins = (0..4).map(|i| format!("app:{i}")).collect();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let eight = quick::icons_size(&st, &sh, 0);
+        // One of its own is moved about in it: nothing changes.
+        assert_eq!(icon_grid_with(&st, 0, "app:7"), (4, 2));
+        // One from the bar is the ninth, over the card as well as after it was let go of.
+        let (columns, rows) = icon_grid_with(&st, 0, "app:0");
+        st.tray_drag = Some(TrayDrag { monitor: 0, key: "app:0".into(), to_bar: false, at: 0, away: false, columns, rows });
+        let held = quick::icons_size(&st, &sh, 0);
+        st.tray_drag = None;
+        st.cfg.bar.tray_pins.remove(0);
+        assert_eq!(quick::icons_size(&st, &sh, 0), held);
+        assert!(held.0 > eight.0 && held.1 == eight.1);
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

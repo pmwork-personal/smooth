@@ -137,9 +137,21 @@ pub struct PinDrag {
     pub at: (usize, f32, f32),
 }
 
+/// A screen with a bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Display {
+    pub monitor: isize,
+    /// What the settings call it, see `util::connection`.
+    pub key: String,
+    /// In pixels.
+    pub size: (i32, i32),
+}
+
 /// A notification icon on its way to another place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrayDrag {
+    /// The screen it is on. The others are not concerned.
+    pub monitor: isize,
     pub key: String,
     pub to_bar: bool,
     /// How many come before it there.
@@ -323,6 +335,10 @@ pub enum Act {
     RestartExplorer,
     /// The Explorer of Windows, past whoever else opens folders.
     WindowsExplorer,
+    /// Choose the notification icons of this screen, on its bar.
+    TrayIcons(isize),
+    /// Show the islands of this screen in the settings.
+    Display(isize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -502,6 +518,8 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_drag: Option<TrayDrag>,
+    /// The screen on which the icons that are not on the bar are open.
+    pub tray_open: Option<isize>,
     /// Something pinned in Start is on its way to another place there.
     pub pin_drag: Option<PinDrag>,
     /// The tile that the open folder of Start came out of.
@@ -510,8 +528,8 @@ pub struct State {
     pub onto: Option<String>,
     /// The open folder of Start.
     pub folder: Option<String>,
-    /// An island being dragged, and the zone it would go to.
-    pub moving: Option<(Island, Zone)>,
+    /// An island being dragged, on which screen, and the zone it would go to.
+    pub moving: Option<(isize, Island, Zone)>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -551,6 +569,10 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// The screens with a bar, the main one first.
+    pub displays: Vec<Display>,
+    /// The one whose islands the settings show.
+    pub display: isize,
     pub claude_ready: bool,
     pub arke: os::folders::Arke,
     /// Whether the one that finds files can be asked; `None` until it is known.
@@ -612,6 +634,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             tray_drag: None,
+            tray_open: None,
             pin_drag: None,
             folder_from: Rect::default(),
             onto: None,
@@ -649,6 +672,8 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            displays: vec![],
+            display: 0,
             claude_ready: false,
             arke: Default::default(),
             finds: None,
@@ -727,6 +752,33 @@ impl State {
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
+    }
+    /// The name of a screen in the settings of the bar; `None` for the main one, which the others follow.
+    pub fn display_key(&self, monitor: isize) -> Option<&str> {
+        self.displays.iter().find(|d| d.monitor == monitor && monitor != self.main).map(|d| d.key.as_str())
+    }
+    /// The islands of a screen in their order.
+    pub fn order_on(&self, monitor: isize) -> &[Island] {
+        self.cfg.bar.islands(self.display_key(monitor)).0
+    }
+    /// The notification icons of a screen.
+    pub fn tray_on(&self, monitor: isize) -> smooth_core::config::Tray {
+        self.cfg.bar.tray(self.display_key(monitor))
+    }
+    /// A change of them, for that screen only.
+    pub fn tray_change(&self, monitor: isize, f: impl Fn(&mut smooth_core::config::Tray) + 'static) -> Change {
+        let screen = self.display_key(monitor).map(str::to_string);
+        let others: Vec<String> = self.displays.iter().filter(|d| d.monitor != monitor).filter_map(|d| self.display_key(d.monitor)).map(str::to_string).collect();
+        Rc::new(move |c| c.bar.arrange_tray(screen.as_deref(), &others, &f))
+    }
+    /// The notification icon being dragged on that screen.
+    pub fn tray_drag_on(&self, monitor: isize) -> Option<&TrayDrag> {
+        self.tray_drag.as_ref().filter(|d| d.monitor == monitor)
+    }
+    /// Whether two screens show the same arrangement, so that both change with one of them.
+    pub fn alike(&self, a: isize, b: isize) -> bool {
+        let own = |m| self.display_key(m).filter(|k| self.cfg.bar.screens.contains_key(*k));
+        own(a) == own(b)
     }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {

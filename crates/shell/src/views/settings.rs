@@ -276,21 +276,11 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three."));
-            if !cfg.bar.zones.is_empty() {
-                l.button(tr("Islands at the sides"), &cfg.bar.zones.len().to_string(), tr("Back to the middle"), Act::Set(Rc::new(|c| c.bar.zones.clear())));
-            }
-            l.toggle(tr("All tray icons on the bar"), tr("As long as none are pinned. Then the others wait behind an arrow"), cfg.bar.tray_all, |c| {
-                c.bar.tray_all ^= true;
-            });
             l.toggle(tr("Player in quick settings"), tr("Opens with the network and sound icons"), cfg.home.media, |c| c.home.media ^= true);
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
-                let on = cfg.bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-            }
-            if cfg.bar.order.contains(&Island::Disk) {
+            if cfg.bar.shows(Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            islands(l);
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -455,8 +445,8 @@ fn rows(l: &mut List, p: Page) {
             );
             l.pick(tr("Numbers and rings show"), "", picks!(cfg.ai.count, ai.count; tr("What is left") => Count::Left, tr("What is used") => Count::Used));
             l.pick(tr("Which limit"), "", picks!(cfg.ai.number, ai.number; tr("The most used") => Number::Fullest, tr("Session") => Number::Session, tr("Week") => Number::Week));
-            let on = cfg.bar.order.contains(&Island::Ai);
-            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != Island::Ai) } else { c.bar.order.push(Island::Ai) })));
+            let on = cfg.bar.shows(Island::Ai);
+            l.switch(tr("Show this island"), "", on, Act::Set(Rc::new(move |c| c.bar.show(Island::Ai, !on))));
             l.section(tr("Notifications"));
             l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
         }
@@ -520,6 +510,45 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+/// Which islands are on the bar, and at which side: for each screen, if there are several.
+fn islands(l: &mut List) {
+    let st = l.ui.st;
+    l.section(tr("Which islands, and where"));
+    let shown = st.displays.iter().find(|d| d.monitor == st.display).or(st.displays.first());
+    let key = shown.and_then(|d| st.display_key(d.monitor)).map(str::to_string);
+    if let (Some(d), true) = (shown, st.displays.len() > 1) {
+        let name = |n: usize| if n == 0 { tr("Main screen").to_string() } else { tr("Screen {}").replace("{}", &(n + 1).to_string()) };
+        let items: Vec<_> = st.displays.iter().enumerate().map(|(n, x)| (name(n), x.monitor == d.monitor, Act::Display(x.monitor))).collect();
+        l.choose(tr("On the bar of"), &format!("{} × {}", d.size.0, d.size.1), &items);
+        match key.clone() {
+            Some(k) if st.cfg.bar.screens.contains_key(&k) || st.cfg.bar.tray(Some(&k)) != st.cfg.bar.tray(None) => {
+                let same = Act::Set(Rc::new(move |c: &mut Config| {
+                    c.bar.screens.remove(&k);
+                    c.bar.trays.remove(&k);
+                }));
+                l.button(tr("This screen has its own arrangement"), "", tr("Like the main screen"), same);
+            }
+            Some(_) => l.note(tr("Like the main screen, until you change something here or drag an island on its bar.")),
+            None => l.note(tr("The other screens follow this one, except for those with their own arrangement.")),
+        }
+    }
+    let monitor = shown.map_or(st.main, |d| d.monitor);
+    let all = Act::Set(st.tray_change(monitor, |t| t.all ^= true));
+    l.switch(tr("All tray icons on the bar"), tr("As long as none are pinned. Then the others wait behind an arrow"), st.tray_on(monitor).all, all);
+    l.button(tr("Tray icons"), "", tr("Choose"), Act::TrayIcons(monitor));
+    let (order, zones) = st.cfg.bar.islands(key.as_deref());
+    for i in Island::ALL.iter().copied() {
+        let now = order.contains(&i).then(|| zones.get(&i).copied().unwrap_or(i.home()));
+        let to = |zone: Option<Zone>| {
+            let key = key.clone();
+            Act::Set(Rc::new(move |c: &mut Config| c.bar.arrange_islands(key.as_deref(), |b| b.put(i, zone))))
+        };
+        let all = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
+        let items: Vec<_> = all.into_iter().filter(|a| a.1.is_some() || !i.fixed()).map(|(t, z)| (t.to_string(), now == z, to(z))).collect();
+        l.choose(if i == Island::Pill { tr("Start and time") } else { island_name(i) }, "", &items);
+    }
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

@@ -3,7 +3,6 @@ use super::bar::{battery_glyph, degrees, music_color, net_glyph, percent, sky_gl
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
-use smooth_core::config::{Edge, Zone};
 use smooth_core::date::countdown;
 use smooth_core::i18n::{capital, tr, weekday};
 use smooth_core::{rect, Rect};
@@ -36,8 +35,8 @@ fn tray_label(st: &State, i: usize) -> String {
     }
 }
 
-pub(super) fn toggle_pin(key: String) -> Act {
-    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
+pub(super) fn toggle_pin(st: &State, monitor: isize, key: String) -> Act {
+    Act::Set(st.tray_change(monitor, move |t| t.toggle(&key)))
 }
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
@@ -146,7 +145,7 @@ fn shares(st: &State, ctx: Ctx) -> Shares {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => shares(st, ctx).total,
-        // As wide as the bar there, see `icons_size`.
+        // A card of its own, see `icons_size`.
         Quick::Icons => 0.0,
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -350,63 +349,56 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// The row of the bar in the panel with the notification icons, and the line between.
-const ROW: f32 = super::bar::H;
-const ICON: f32 = 36.0;
-/// The icons stand in columns with those on the bar.
-const COLUMN: f32 = 32.0;
-const SIDE: f32 = 6.0;
-/// How many fit next to each other in a panel of that width.
-pub fn icon_columns(w: f32) -> usize {
-    (((w - SIDE * 2.0) / COLUMN) as usize).max(1)
+/// The notification icons that are not on the bar, in a card of their own above the arrow.
+const ICON: f32 = 40.0;
+const EDGE: f32 = 12.0;
+/// How many next to each other and how many rows, so that it is about as wide as it is high.
+fn icon_grid(n: usize) -> (usize, usize) {
+    let columns = match n {
+        0..=3 => 3,
+        4..=8 => 4,
+        9..=25 => 5,
+        _ => 6,
+    };
+    (columns, n.div_ceil(columns).max(1))
 }
-/// The icons that wait there: how many next to each other, and how many rows.
-pub fn icon_grid(st: &State, w: f32) -> (usize, usize) {
-    if let Some(d) = &st.tray_drag {
-        return (d.columns, d.rows);
-    }
-    let n = icon_columns(w);
-    (n, super::bar::tray_rows(st).0.len().div_ceil(n).max(1))
+/// The same while the icon `key` is dragged. Wherever it comes from, there is room for it from the start, and nothing has to move
+/// when it is let go of there.
+pub fn icon_grid_with(st: &State, monitor: isize, key: &str) -> (usize, usize) {
+    icon_grid(super::bar::tray_rows(st, monitor).0.iter().filter(|i| st.tray[**i].pin_key != key).count() + 1)
 }
-pub fn icons_size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx) -> (f32, f32) {
-    let w = super::bar::row_width(st, sh, ctx).max(280.0);
-    (w, 8.0 + icon_grid(st, w).1 as f32 * ICON + 8.0 + ROW)
+fn icons_now(st: &State, monitor: isize) -> (usize, usize) {
+    st.tray_drag_on(monitor).map_or_else(|| icon_grid(super::bar::tray_rows(st, monitor).0.len()), |d| (d.columns, d.rows))
 }
-/// Does a point at this height of that panel mean the bar?
-pub fn on_the_bar(st: &State, y: f32, h: f32) -> bool {
-    if st.cfg.bar.edge == Edge::Bottom {
-        y > h - ROW - 4.0
+/// What it says when there are none.
+fn no_icons(st: &State, monitor: isize) -> Option<&'static str> {
+    let none = st.tray_drag_on(monitor).is_none() && super::bar::tray_rows(st, monitor).0.is_empty();
+    none.then(|| if tray(st).is_empty() { tr("No tray icons") } else { tr("Everything is on the bar") })
+}
+pub fn icons_size(st: &State, sh: &smooth_compose::painter::Shared, monitor: isize) -> (f32, f32) {
+    let (columns, rows) = icons_now(st, monitor);
+    let w = no_icons(st, monitor).map_or(0.0, |t| sh.measure(t, 13.0, 400, None).0.ceil() + 16.0);
+    ((columns as f32 * ICON).max(w) + EDGE * 2.0, rows as f32 * ICON + EDGE * 2.0)
+}
+/// Does a point at this height mean the bar, or the card? Between them it is the nearer one.
+pub fn on_the_bar(card: Rect, bar: Rect, y: f32) -> bool {
+    if bar.y > card.y {
+        y > (card.bottom() + bar.y) / 2.0
     } else {
-        y < ROW + 4.0
+        y < (bar.bottom() + card.y) / 2.0
     }
 }
-/// The notification icons that are not on the bar, over the bar as it was. They are dragged from one to the other.
 fn icons(ui: &mut Ui) {
-    let (st, c, mut a) = (ui.st, ui.c, ui.p.area());
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let mut row = if bottom { a.cut_bottom(ROW) } else { a.cut_top(ROW) };
-    let line = rect(a.x, if bottom { a.bottom() - 0.5 } else { a.y - 0.5 }, a.w, 1.0);
-    ui.p.fill(line.inset(PAD, 0.0), 0.0, c.line);
-    let (columns, _) = icon_grid(st, a.w);
-    let mut a = a.inset(PAD, 0.0);
-    a.cut_top(8.0);
-    let loose = super::bar::tray_rows(st).0;
-    if loose.is_empty() {
-        ui.center(if tray(st).is_empty() { tr("No tray icons") } else { tr("Everything is on the bar") }, rect(a.x, a.y, a.w, ICON), 13.0, 400, c.dim);
+    let monitor = ui.ctx.monitor;
+    let (st, c, a) = (ui.st, ui.c, ui.p.area().inset(EDGE, EDGE));
+    if let Some(t) = no_icons(st, monitor) {
+        return ui.center(t, a, 13.0, 400, c.dim);
     }
-    let icons = a;
-    // It stays where it was on the screen, also if the panel is wider.
-    let free = row.w - super::bar::row_width(st, ui.p.shared(), ui.ctx);
-    row.cut_left(match crate::layout::zone_of(st, smooth_core::config::Island::Status) {
-        Zone::Left => 0.0,
-        Zone::Middle => free / 2.0,
-        Zone::Right => free,
-    });
-    for (n, i) in loose.into_iter().enumerate() {
-        let r = rect(ui.p.area().x + SIDE + (n % columns) as f32 * COLUMN, icons.y + (n / columns) as f32 * ICON, COLUMN, ICON);
-        tray_icon(ui, i, r.center(32.0, 32.0));
+    let (columns, _) = icons_now(st, monitor);
+    for (n, i) in super::bar::tray_rows(st, monitor).0.into_iter().enumerate() {
+        let r = rect(a.x + (n % columns) as f32 * ICON, a.y + (n / columns) as f32 * ICON, ICON, ICON);
+        tray_icon(ui, i, r.center(36.0, 36.0));
     }
-    super::bar::row(ui, row);
 }
 /// The weather now. In short it is one line, and what the panel was opened for has the forecast under it.
 fn weather(ui: &mut Ui, r: Rect) {
@@ -743,13 +735,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let mut a = ui.p.area();
     match q {
         Quick::Tray => {
+            let monitor = ui.ctx.monitor;
+            let pins = st.tray_on(monitor).pins;
             for i in tray(st) {
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
-                let on = st.cfg.bar.tray_pins.contains(&key);
+                let on = pins.contains(&key);
                 ui.p.fill(r, 13.0, c.card);
-                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(st, monitor, key));
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
                 row.cut_left(10.0);

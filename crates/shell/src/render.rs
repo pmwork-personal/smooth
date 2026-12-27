@@ -294,7 +294,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             match name {
                 "tray-bar" | "tray-apart" | "tray-drag" => {
                     if name == "tray-drag" {
-                        st.tray_drag = Some(crate::state::TrayDrag { key: st.tray[0].pin_key.clone(), to_bar: true, at: 0, away: true, columns: 8, rows: 1 });
+                        st.tray_drag = Some(crate::state::TrayDrag { monitor: 1, key: st.tray[0].pin_key.clone(), to_bar: true, at: 0, away: true, columns: 8, rows: 1 });
                     }
                     if name != "tray-bar" {
                         st.cfg.bar.zones = [(Island::Status, Zone::Right), (Island::Cpu, Zone::Left), (Island::Gpu, Zone::Left), (Island::Disk, Zone::Left)].into();
@@ -336,6 +336,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "settings-screens" | "settings-screens-own" => {
+            let screen = |monitor, key: &str, size| Display { monitor, key: key.into(), size };
+            (st.main, st.display) = (1, 2);
+            st.displays = vec![screen(1, "one", (5120, 2160)), screen(2, "two", (1440, 2560))];
+            if name == "settings-screens-own" {
+                st.cfg.bar.arrange_islands(Some("two"), |b| b.put(Island::Pill, Some(Zone::Left)));
+            }
+            What::Settings(Page::Bar)
+        }
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),

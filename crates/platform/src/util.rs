@@ -241,6 +241,18 @@ pub fn monitors() -> Vec<Monitor> {
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v
 }
+/// A name for the monitor of `Monitor::name` that stays the same after signing in again: its model, and where it is connected.
+pub fn connection(name: &str) -> String {
+    let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    // With 1, Windows gives the path of the device instead of its number in the registry.
+    let found = unsafe { EnumDisplayDevicesW(&HSTRING::from(name), 0, &mut d, 1).as_bool() };
+    let path = if found { text(&d.DeviceID) } else { String::new() };
+    let parts: Vec<&str> = path.split('#').collect();
+    match parts[..] {
+        [_, model, at, ..] => format!("{model}#{at}"),
+        _ => name.into(),
+    }
+}
 pub fn cursor() -> (i32, i32) {
     let mut p = POINT::default();
     unsafe {
@@ -406,5 +418,15 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn every_monitor_has_a_name_of_its_own() {
+        let all: Vec<String> = super::monitors().iter().map(|m| super::connection(&m.name)).collect();
+        assert!(all.iter().all(|n| !n.is_empty()));
+        assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+        // Asked again it is the same, and nothing is made up for one that is not there.
+        assert_eq!(super::monitors().iter().map(|m| super::connection(&m.name)).collect::<Vec<_>>(), all);
+        assert_eq!(super::connection("nowhere"), "nowhere");
+        println!("{} monitors, {} by their connection", all.len(), all.iter().filter(|n| n.contains('#')).count());
     }
 }

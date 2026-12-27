@@ -33,8 +33,6 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
-    /// This is the row of the bar in the panel that opened from it.
-    open: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -62,7 +60,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { height(i) };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, open: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -78,27 +76,6 @@ pub fn pill_height(st: &State) -> f32 {
         Pill::Toast => 62.0,
         _ => PILL_H,
     }
-}
-/// How wide the status is in the panel with the notification icons.
-pub fn row_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H, open: true };
-    island(&mut f, st, ctx, Island::Status);
-    f.x.ceil()
-}
-/// The status as a part of that panel: there the bar goes on as it was.
-pub fn row(ui: &mut Ui, at: Rect) {
-    let (st, ctx, c, sh) = (ui.st, ui.ctx, ui.c, ui.p.shared());
-    let mut out = Out::default();
-    ui.p.inner(at, |p| {
-        let mut part = Ui::new(p, st, ctx);
-        island(&mut Flow { ui: Some(&mut part), sh, c, x: 0.0, h: at.h, open: true }, st, ctx, Island::Status);
-        out = part.out;
-    });
-    let to = |r: Rect| r.offset(at.x, at.y);
-    ui.out.spots.extend(out.spots.into_iter().map(|s| Spot { r: to(s.r), ..s }));
-    ui.out.sprites.extend(out.sprites.into_iter().map(|s| Sprite { r: to(s.r), ..s }));
-    ui.out.wave = out.wave.map(|(r, c)| (to(r), c));
-    ui.out.marquee = out.marquee.map(|(r, t, s)| (to(r), t, s));
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
@@ -119,7 +96,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, open: false }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
 /// What an island says, in words.
@@ -315,41 +292,50 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
 }
 
 /// The notification icons in the panel above the bar, and those on it. One that is being carried is where it would go.
-pub fn tray_rows(st: &State) -> (Vec<usize>, Vec<usize>) {
+pub fn tray_rows(st: &State, monitor: isize) -> (Vec<usize>, Vec<usize>) {
     use smooth_core::tray;
     let there: Vec<usize> = (0..st.tray.len()).filter(|i| st.tray[*i].available()).collect();
     let keys: Vec<String> = there.iter().map(|i| st.tray[*i].pin_key.clone()).collect();
-    let mut rows = tray::split(&keys, &st.cfg.bar.tray_pins, &st.cfg.bar.tray_order, st.cfg.bar.tray_all);
-    if let Some((d, i)) = st.tray_drag.as_ref().and_then(|d| Some((d, keys.iter().position(|k| *k == d.key)?))) {
+    let own = st.tray_on(monitor);
+    let mut rows = tray::split(&keys, &own.pins, &own.order, own.all);
+    if let Some((d, i)) = st.tray_drag_on(monitor).and_then(|d| Some((d, keys.iter().position(|k| *k == d.key)?))) {
         rows = tray::carry(rows, i, d.to_bar, d.at);
     }
     let real = |v: Vec<usize>| v.into_iter().map(|i| there[i]).collect();
     (real(rows.0), real(rows.1))
 }
 /// The notification icons on the bar, and how many wait in the panel.
-pub fn tray_on_bar(st: &State) -> (Vec<usize>, usize) {
-    let (loose, pinned) = tray_rows(st);
+pub fn tray_on_bar(st: &State, monitor: isize) -> (Vec<usize>, usize) {
+    let (loose, pinned) = tray_rows(st, monitor);
     (pinned, loose.len())
 }
 
 /// The notification icons, at the beginning of the status, and a line behind them.
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let (pins, away) = tray_on_bar(st);
-    if pins.is_empty() && away == 0 && !f.open {
+    let (pins, away) = tray_on_bar(st, ctx.monitor);
+    let drag = st.tray_drag_on(ctx.monitor);
+    // While the panel is open, the arrow is what closes it.
+    let open = st.tray_open == Some(ctx.monitor);
+    if pins.is_empty() && away == 0 && !open {
         return;
     }
     let slots = ((ctx.w * 0.25 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
+    let mut shown = pins[..visible].to_vec();
+    if let Some(i) = pins[visible..].iter().find(|i| drag.is_some_and(|d| d.key == st.tray[**i].pin_key)) {
+        // Whatever there is no room for, the one in the hand can be seen.
+        shown.pop();
+        shown.push(*i);
+    }
     // As far from the next one as the icons are from each other.
     // One that is being dragged needs it to be put away.
-    let arrow = away > 0 || f.open || st.tray_drag.is_some();
+    let arrow = away > 0 || open || drag.is_some();
     f.gap(if arrow { 6.0 } else { 5.0 });
     if arrow {
-        let open = f.open;
         f.add(32.0, |ui, r| {
-            let label = if open { tr("Back to the bar") } else { tr("More icons") };
+            let label = if open { tr("Close") } else { tr("More icons") };
             let q = r.center(28.0, 30.0);
-            if st.tray_drag.as_ref().is_some_and(|d| d.away) {
+            if drag.is_some_and(|d| d.away) {
                 ui.p.fill(q, 11.0, ui.c.accent.alpha(0.45));
             }
             // It points where the panel opens.
@@ -359,7 +345,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(if open { label.into() } else { format!("{label}: {away}") });
         });
     }
-    for &i in &pins[..visible] {
+    for i in shown {
         f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
     }
     if visible < pins.len() {
@@ -708,13 +694,13 @@ fn inside(f: &mut Flow, st: &State, ctx: Ctx, id: &str) {
     f.gap(5.0);
 }
 pub fn folder_size(st: &State, sh: &Shared, ctx: Ctx, id: &str) -> (f32, f32) {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, open: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H };
     inside(&mut f, st, ctx, id);
     (f.x.ceil(), PILL_H)
 }
 pub fn folder(ui: &mut Ui, id: &str) {
     let (st, ctx, c, h, sh) = (ui.st, ui.ctx, ui.c, ui.p.area().h, ui.p.shared());
-    inside(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, open: false }, st, ctx, id);
+    inside(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, id);
 }
 
 /// What an agent is up to.
@@ -819,7 +805,7 @@ fn lead(f: &mut Flow, st: &State) {
 }
 /// How wide that is. What the pill has to say comes after it.
 pub fn lead_width(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, open: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H };
     lead(&mut f, st);
     f.x + if st.pill() == Pill::Idle { 0.0 } else { 1.0 }
 }

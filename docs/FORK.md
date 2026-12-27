@@ -14,8 +14,8 @@ README is still the original's, so where the two disagree, this page is right.
 - **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that. Where Start and Home are one panel, the
   three are one button as well; which part was clicked only decides whether the month is open.
 - **Pills have no dead places** above and below their buttons (`Overlay::hit`), and the Start pill none between them.
-- **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, and a click anywhere else
-  brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
+- **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, with its middle
+  where the folder was, so the pointer is in it already. The other pills stay where they are. A click anywhere else brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
   with a single app is none.
 - **What runs steps out of its folder** and stands next to it for as long as it runs. With one app left there is no folder, and that one stands there itself. Thin
   lines keep the apps of such a folder apart from the others. They are dragged as one, and among themselves one by one (`groups::cells`, `lines`, `drag`).
@@ -25,6 +25,9 @@ README is still the original's, so where the two disagree, this page is right.
 - The **apps** are as tall as the Start pill.
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
   (`Island::home`).
+- **Each screen can have its own pills.** The main screen decides, and the others follow it. The first pill that is dragged on another screen, or changed for it
+  under *Settings → Bar*, gives that screen its own arrangement: which pills, in what order, at which side. It has a button to go back.
+- **Tray icons are pinned, hidden and sorted for each screen alone.** A new screen begins like the main one; after the first change none of them follows another.
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
 - The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to three
   quarters and gets stronger (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried
@@ -47,7 +50,7 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 | Music | The whole player. The weather is one line |
 | Network and sound | The weather now, the player as one line, everything else |
 | Win+N | The same as the bell |
-| Arrow | The tray icons that are not on the bar, over the bar itself |
+| Arrow | The tray icons that are not on the bar, in a small card above the arrow |
 
 - In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
 - **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size with the month open. While something is typed
@@ -61,12 +64,13 @@ opens lies over its neighbours instead of making the panel taller, and it slides
   Names take two lines, because long ones that begin alike look the same in one.
 - **The phone** stands on the left of it: what Phone Link shows beside the Start of Windows. Phone Link writes that into a file, which is read when the panel
   opens, and never kept. A click opens only addresses of Phone Link and of the settings.
+- **A panel makes the pills slide over** as far as there is room for all of them, instead of pushing the outermost off the screen (`make_room` in `core/layout.rs`).
 - What opens runs like a drop: first to the sides, then up, and rounder on the way. Menus run out of the place that was clicked. Pills do not melt into each other:
   the shape of the glass is a rounded rectangle, and cannot have a neck.
 - The timer and *Focus* are under the calendar. *Do not disturb* and *Clear all* are above the notifications.
-- The arrow does not open another page: the status pill grows, and its last row stays where it was. Icons are dragged between the two rows to pin
-  them or take them down, and within a row to sort them.
-- With the panel closed, icons are sorted on the bar itself, and one dropped on the arrow is put away. Any other part of the pill still moves the pill.
+- The arrow opens a card of its own, a small grid like the folders in Start, and the status pill keeps its size. Icons are dragged between the card and the
+  bar to pin them or take them down, and within either to sort them.
+- With the card closed, icons are sorted on the bar itself, and one dropped on the arrow is put away. Any other part of the pill still moves the pill.
 
 ### Glass
 
@@ -100,9 +104,9 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 |---|---|
 | Folders of Start | `core/start.rs`, `platform/start.rs` |
 | All apps in order | `Shelf` and `list` in `core/start.rs`, `shelves` in `platform/apps.rs`; `probe dump` prints what comes out |
-| Rows and order of the tray | `core/tray.rs`; dragging in `shell/input.rs` (`drag_tray`) |
+| The tray icons on the bar and in their card | `core/tray.rs`; `icons` in `views/quick.rs`; dragging in `shell/overlay.rs` (`tray_drag`, `hold_tray`) |
 | Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
-| Folders of the bar | `core/groups.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app` and `drop_app` in `shell/input.rs`; `What::AppFolder` |
+| Folders of the bar | `core/groups.rs`; `stand` in `core/layout.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app` and `drop_app` in `shell/input.rs`; `What::AppFolder` |
 | An open folder of Start, and moving pins | `fold` and `fold_place` in `views/start.rs`, `Slot::Fold`; `PinDrag`, `Page::pins`, `drag_pin` and `drop_pin` in `shell/input.rs` |
 | Start and Home together | `views/hub.rs`, `merged` in `shell/app.rs`, the second list (`side`) in `shell/surface.rs` |
 | The phone | `core/phone.rs`, `platform/phone.rs`, `views/phone.rs` |
@@ -114,6 +118,8 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 | Graphics card | `platform/gpu.rs` |
 | Do not disturb | `platform/quiet.rs` |
 | Zones | `Zone` in `core/config.rs`, `shell/layout.rs` |
+| Pills of each screen | `Islands`, `Bar::islands` and `arrange_islands` in `core/config.rs`; `display_key` in `shell/state.rs`; `util::connection`; `islands` in `views/settings.rs` |
+| Tray icons of each screen | `Tray`, `Bar::tray` and `arrange_tray` in `core/config.rs`; `tray_on`, `tray_change` and `tray_drag_on` in `shell/state.rs` |
 | What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
 | Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
@@ -125,7 +131,7 @@ Good to know before changing any of it:
   tell it only what is new. A test that moves the pointer once does not show this.
 - A picture that arrives repaints only the strip of a list that waits for it (`Body::pictures`). Painting the whole panel for each took 14 ms, and scrolling
   through all apps stuttered. Pictures a little way out of sight are loaded ahead.
-- A panel and its pill are one surface. If `views::flows` says so, the page is painted in place and only uncovered, as with the tray.
+- A panel and its pill are one surface. If `views::flows` says so, the page is painted in place, as with a folder of the bar.
 - An island holds on to its side of the screen (`set_anchor`), so what is at that end does not move when the width changes.
 - The saturation effect takes at most 2. More is refused, and the light along the edge is then left out without a word.
 

@@ -4,8 +4,6 @@ Always here, whatever opens folders
 Arke is gone, but Windows still asked for it
 Arke is not on this computer, so Explorer does it
 As long as none are pinned. Then the others wait behind an arrow
-Back to the bar
-Back to the middle
 Clear all
 Copying your folders from Windows
 Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three.
@@ -20,7 +18,6 @@ Games
 Folders: {}
 Graphics card
 In all of Windows, not only here
-Islands at the sides
 Its Start opens for a moment
 Its Start opens for a moment. Folders made here stay
 More icons
@@ -56,3 +53,15 @@ Windows does not let its “Do not disturb” be changed
 Windows does not tell what is pinned
 Windows tools
 Your phone next to Start, as Phone Link shows it there
+Which islands, and where
+On the bar of
+Main screen
+Screen {}
+This screen has its own arrangement
+Like the main screen
+Like the main screen, until you change something here or drag an island on its bar.
+The other screens follow this one, except for those with their own arrangement.
+Start and time
+Left
+Middle
+Right

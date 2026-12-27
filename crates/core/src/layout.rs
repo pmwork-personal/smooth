@@ -43,30 +43,49 @@ pub fn slot(others: &[f32], from: usize, x: f32, w: f32, start: f32, gap: f32) -
 }
 
 /// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
+/// point of it stays where it was: 0 is the left edge, 1 the right one. It moves aside before anyone has to go.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
-    let (old, last) = (row[at], (width - margin - w).max(margin));
-    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
-    let mut out = vec![new];
+    let old = row[at];
     // Neighbours stay neighbours; what stands further away moves only if it has to.
-    let touch = |a: &Placed<K>, b: &Placed<K>| b.x - a.x - a.w <= gap + 1.0;
+    make_room(row, at, old.x + (old.w - w) * hold, w, width, (gap, margin), true)
+}
+/// One island of a row takes a different width, with its middle at `middle`. The others stay where they are, unless it needs
+/// their place.
+pub fn stand<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, middle: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    make_room(row, at, middle - w / 2.0, w, width, (gap, margin), false)
+}
+/// `along`: those right beside it go where it goes. As long as there is room for all of them anywhere, it goes where all of them fit. Only
+/// then the outermost are left out, on the side that lacks more.
+fn make_room<K: Copy>(row: &[Placed<K>], at: usize, x: f32, w: f32, width: f32, (gap, margin): (f32, f32), along: bool) -> Vec<Placed<K>> {
+    let need = |v: &[Placed<K>]| v.iter().map(|p| p.w + gap).sum::<f32>();
+    let (mut from, mut to) = (0, row.len());
+    let (least, most) = loop {
+        let (least, most) = (margin + need(&row[from..at]), width - margin - w - need(&row[at + 1..to]));
+        if least <= most || from == at && to == at + 1 {
+            break (least, most.max(least));
+        }
+        if to == at + 1 || from < at && least - x >= x - most {
+            from += 1;
+        } else {
+            to -= 1;
+        }
+    };
+    let (row, at) = (&row[from..to], at - from);
+    // Not a hair less than they need, or the last one would not fit after all.
+    let mut out = vec![Placed { x: x.round().min(most.floor()).max(least.ceil().min(most)), w, ..row[at] }];
+    let touch = |a: &Placed<K>, b: &Placed<K>| along && b.x - a.x - a.w <= gap + 1.0;
     for k in (0..at).rev() {
         let (p, next) = (&row[k], out[0].x);
         let x = next - gap - p.w;
         let x = if touch(p, &row[k + 1]) { x } else { x.min(p.x) };
-        if x < margin {
-            break;
-        }
         out.insert(0, Placed { x, ..*p });
     }
     for k in at + 1..row.len() {
         let (p, last) = (&row[k], out[out.len() - 1]);
         let x = last.x + last.w + gap;
         let x = if touch(&row[k - 1], p) { x } else { x.max(p.x) };
-        if x + p.w > width - margin {
-            break;
-        }
         out.push(Placed { x, ..*p });
     }
     out
@@ -149,6 +168,23 @@ mod tests {
         assert_eq!(land((2560.0, 1400.0), (-5.0, 900.0), work), work);
     }
     #[test]
+    fn what_opens_on_the_spot_leaves_the_others_alone() {
+        let r = row(&[it('p', 200.0), it('a', 600.0), it('i', 100.0)], 1920.0, 8.0);
+        let (a, end) = (r[1], r[1].x + r[1].w);
+        let open = |w, middle| stand(&r, 'a', w, middle, 1920.0, 8.0, 8.0);
+        for middle in [a.x + 60.0, a.x + 300.0, end - 60.0] {
+            let v = open(94.0, middle);
+            assert_eq!((v[1].x + 47.0, v[0], v[2]), (middle, r[0], r[2]));
+        }
+        // At the very end of the row, and with more in it than there is room for, it still is where it was asked to be.
+        let v = open(94.0, a.x + 26.0);
+        assert_eq!((v[1].x + 47.0, v[0].x + v[0].w + 8.0, v[2]), (a.x + 26.0, v[1].x, r[2]));
+        let v = open(700.0, end - 26.0);
+        assert_eq!((v[1].x + 350.0, v[2].x), (end - 26.0, v[1].x + 708.0));
+        // But never off the screen, nor over anyone who has nowhere to go.
+        assert_eq!(open(94.0, 3000.0).last().map(|p| (p.kind, p.x + p.w)), Some(('i', 1912.0)));
+    }
+    #[test]
     fn the_row_is_centred_whatever_is_in_it() {
         for items in [vec![it('p', 230.0)], vec![it('s', 232.0), it('p', 230.0), it('a', 346.0), it('i', 96.0)], vec![it('p', 200.0), it('a', 300.0)]] {
             let p = row(&items, 1920.0, 8.0);
@@ -174,6 +210,27 @@ mod tests {
         assert_eq!(p.iter().map(|p| p.x).collect::<Vec<_>>(), [8.0, 400.0, 808.0, 1092.0]);
         // In a corner a panel opens towards the middle.
         assert_eq!(grow(&r, 'l', 400.0, 0.0, 1200.0, 8.0, 8.0)[0], Placed { kind: 'l', x: 8.0, w: 400.0 });
+    }
+    #[test]
+    fn a_panel_moves_aside_before_anyone_has_to_go() {
+        // Four at the left, two in the middle, one at the right, on a very wide screen.
+        let r = [('c', 8.0, 240.0), ('g', 256.0, 240.0), ('d', 504.0, 130.0), ('n', 642.0, 150.0), ('p', 1240.0, 180.0), ('a', 1428.0, 470.0), ('s', 2580.0, 560.0)].map(|(kind, x, w)| Placed {
+            kind,
+            x,
+            w,
+        });
+        let p = grow(&r, 'p', 1170.0, 0.5, 3148.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "cgdnpas");
+        assert!(p[0].x == 8.0 && even(&p[..6]) && p[6] == r[6], "{p:?}");
+        // With room for it, it stays in the middle.
+        assert_eq!(grow(&r, 'p', 700.0, 0.5, 3148.0, 8.0, 8.0)[4].x, 980.0);
+        // There is no room for all: one goes, and the rest is whole.
+        let p = grow(&r, 'p', 1500.0, 0.5, 3148.0, 8.0, 8.0);
+        assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "gdnpas");
+        assert!(p[0].x >= 8.0 && p[5].x + p[5].w <= 3140.0);
+        assert!(p.windows(2).all(|w| w[1].x - w[0].x - w[0].w >= 8.0), "{p:?}");
+        // Not even alone.
+        assert_eq!(grow(&r, 'p', 4000.0, 0.5, 3148.0, 8.0, 8.0), [Placed { kind: 'p', x: 8.0, w: 4000.0 }]);
     }
     #[test]
     fn a_dragged_island_finds_its_slot() {

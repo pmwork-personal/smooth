@@ -206,6 +206,63 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// Which islands are on the bar of a screen, in what order, and at which side.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Islands {
+    pub order: Vec<Island>,
+    pub zones: BTreeMap<Island, Zone>,
+}
+impl Islands {
+    /// Take an island off the bar, or put it at a side: there it is the outermost one.
+    pub fn put(&mut self, i: Island, zone: Option<Zone>) {
+        let was = self.order.iter().position(|o| *o == i);
+        let Some(zone) = zone else {
+            if !i.fixed() {
+                self.order.retain(|o| *o != i);
+            }
+            return;
+        };
+        self.zones.insert(i, zone);
+        if zone != Zone::Middle || was.is_none() {
+            self.order.retain(|o| *o != i);
+            self.order.insert(if zone == Zone::Left { 0 } else { self.order.len() }, i);
+        }
+    }
+    /// What every bar needs, once.
+    fn complete(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.order.retain(|i| seen.insert(*i));
+        for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+            if !self.order.contains(&must) {
+                self.order.insert(at.min(self.order.len()), must);
+            }
+        }
+    }
+    /// Bring what an earlier version wrote up to date.
+    fn renew(&mut self) {
+        self.zones.retain(|i, z| *z != i.home());
+        // The memory is part of the processor's island now. Whoever still has it there gets the graphics card next to them.
+        if let Some(at) = self.order.iter().position(|i| *i == Island::Memory) {
+            self.order.remove(at);
+            let zone = self.zones.remove(&Island::Memory);
+            if !self.order.contains(&Island::Cpu) {
+                self.order.insert(at, Island::Cpu);
+                self.zones.extend(zone.map(|z| (Island::Cpu, z)));
+            }
+            if !self.order.contains(&Island::Gpu) {
+                let next = self.order.iter().position(|i| *i == Island::Cpu).map_or(at, |i| i + 1);
+                self.order.insert(next, Island::Gpu);
+                let zone = self.zones.get(&Island::Cpu).copied();
+                self.zones.extend(zone.map(|z| (Island::Gpu, z)));
+            }
+        }
+        // The icons are part of the status now.
+        self.order.retain(|i| *i != Island::Tray);
+        self.zones.remove(&Island::Tray);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -213,6 +270,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     /// Islands at the ends of the bar. The others are in the middle.
     pub zones: BTreeMap<Island, Zone>,
+    /// Screens where that is different, by the name of their connection. All others are like the main one.
+    pub screens: BTreeMap<String, Islands>,
     /// An earlier way to say that: 0 for the left end, 1 for the right one. Only read.
     #[serde(skip_serializing)]
     pub spots: BTreeMap<Island, f32>,
@@ -251,15 +310,91 @@ pub struct Bar {
     pub tray_order: Vec<String>,
     /// Show every notification icon on the bar as long as none is pinned.
     pub tray_all: bool,
+    /// The same three for other screens than the main one, once anything about them was changed anywhere.
+    pub trays: BTreeMap<String, Tray>,
+}
+
+/// Which notification icons are on the bar of a screen, see `Bar::tray_pins`, `tray_order` and `tray_all`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tray {
+    pub pins: Vec<String>,
+    pub order: Vec<String>,
+    pub all: bool,
+}
+impl Default for Tray {
+    fn default() -> Tray {
+        Tray { pins: vec![], order: vec![], all: true }
+    }
+}
+impl Tray {
+    pub fn toggle(&mut self, key: &str) {
+        if self.pins.iter().any(|k| k == key) {
+            self.pins.retain(|k| k != key);
+        } else {
+            self.pins.push(key.to_owned());
+        }
+    }
 }
 
 impl Bar {
-    pub fn toggle_tray_pin(&mut self, key: &str) {
-        if self.tray_pins.iter().any(|k| k == key) {
-            self.tray_pins.retain(|k| k != key);
-        } else {
-            self.tray_pins.push(key.to_owned());
+    /// The order of the islands on a screen, and their sides. `screen`: `None` is the main one.
+    pub fn islands(&self, screen: Option<&str>) -> (&[Island], &BTreeMap<Island, Zone>) {
+        match screen.and_then(|s| self.screens.get(s)) {
+            Some(own) => (&own.order, &own.zones),
+            None => (&self.order, &self.zones),
         }
+    }
+    /// Change that. Another screen gets an arrangement of its own with the first change, and loses it when it is like the main one again.
+    pub fn arrange_islands(&mut self, screen: Option<&str>, f: impl FnOnce(&mut Islands)) {
+        let (order, zones) = self.islands(screen);
+        let mut now = Islands { order: order.to_vec(), zones: zones.clone() };
+        f(&mut now);
+        now.zones.retain(|i, z| *z != i.home());
+        match screen {
+            None => (self.order, self.zones) = (now.order, now.zones),
+            Some(s) if now.order == self.order && now.zones == self.zones => {
+                self.screens.remove(s);
+            }
+            Some(s) => {
+                self.screens.insert(s.into(), now);
+            }
+        }
+    }
+    /// Whether an island is on any bar.
+    pub fn shows(&self, i: Island) -> bool {
+        self.order.contains(&i) || self.screens.values().any(|s| s.order.contains(&i))
+    }
+    /// Put one on every bar, or take it off all of them.
+    pub fn show(&mut self, i: Island, on: bool) {
+        for order in self.screens.values_mut().map(|s| &mut s.order).chain([&mut self.order]) {
+            if !on {
+                order.retain(|o| *o != i);
+            } else if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+    }
+    /// The notification icons of a screen; `None` is the main one.
+    pub fn tray(&self, screen: Option<&str>) -> Tray {
+        screen.and_then(|s| self.trays.get(s)).cloned().unwrap_or_else(|| Tray { pins: self.tray_pins.clone(), order: self.tray_order.clone(), all: self.tray_all })
+    }
+    /// Change them on that screen and nowhere else: the `others` keep what they show now.
+    pub fn arrange_tray(&mut self, screen: Option<&str>, others: &[String], f: impl FnOnce(&mut Tray)) {
+        let mut now = self.tray(screen);
+        let Some(s) = screen else {
+            for o in others {
+                self.trays.entry(o.clone()).or_insert_with(|| now.clone());
+            }
+            f(&mut now);
+            (self.tray_pins, self.tray_order, self.tray_all) = (now.pins, now.order, now.all);
+            return;
+        };
+        f(&mut now);
+        self.trays.insert(s.into(), now);
+    }
+    pub fn toggle_tray_pin(&mut self, key: &str) {
+        self.arrange_tray(None, &[], |t| t.toggle(key));
     }
     /// Change what is pinned in Start. `now`: what is there as long as nothing has been chosen.
     pub fn arrange(&mut self, now: &[String], f: impl FnOnce(&mut Vec<String>, &mut Vec<crate::start::Folder>)) {
@@ -391,6 +526,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Disk, Cpu, Gpu, Status, Pill, Apps, Ai],
             zones: BTreeMap::new(),
+            screens: Default::default(),
             spots: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -414,6 +550,7 @@ impl Default for Bar {
             tray_pins: vec![],
             tray_order: vec![],
             tray_all: true,
+            trays: BTreeMap::new(),
         }
     }
 }
@@ -506,42 +643,24 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
-        let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !self.bar.order.contains(&must) {
-                self.bar.order.insert(at.min(self.bar.order.len()), must);
-            }
-        }
+        let mut main = Islands { order: std::mem::take(&mut self.bar.order), zones: std::mem::take(&mut self.bar.zones) };
+        main.complete();
         let mut spots: Vec<(Island, f32)> = std::mem::take(&mut self.bar.spots).into_iter().filter(|s| s.1.is_finite()).collect();
         spots.sort_by(|a, b| a.1.total_cmp(&b.1));
         for (i, s) in spots {
             // They keep the order they were seen in.
-            if let Some(at) = self.bar.order.iter().position(|o| *o == i) {
-                let i = self.bar.order.remove(at);
-                self.bar.order.push(i);
+            if let Some(at) = main.order.iter().position(|o| *o == i) {
+                let i = main.order.remove(at);
+                main.order.push(i);
             }
-            self.bar.zones.insert(i, Zone::near(s));
+            main.zones.insert(i, Zone::near(s));
         }
-        self.bar.zones.retain(|i, z| *z != i.home());
-        // The memory is part of the processor's island now. Whoever still has it there gets the graphics card next to them.
-        if let Some(at) = self.bar.order.iter().position(|i| *i == Island::Memory) {
-            self.bar.order.remove(at);
-            let zone = self.bar.zones.remove(&Island::Memory);
-            if !self.bar.order.contains(&Island::Cpu) {
-                self.bar.order.insert(at, Island::Cpu);
-                self.bar.zones.extend(zone.map(|z| (Island::Cpu, z)));
-            }
-            if !self.bar.order.contains(&Island::Gpu) {
-                let next = self.bar.order.iter().position(|i| *i == Island::Cpu).map_or(at, |i| i + 1);
-                self.bar.order.insert(next, Island::Gpu);
-                let zone = self.bar.zones.get(&Island::Cpu).copied();
-                self.bar.zones.extend(zone.map(|z| (Island::Gpu, z)));
-            }
+        main.renew();
+        (self.bar.order, self.bar.zones) = (main.order, main.zones);
+        for own in self.bar.screens.values_mut() {
+            own.complete();
+            own.renew();
         }
-        // The icons are part of the status now.
-        self.bar.order.retain(|i| *i != Island::Tray);
-        self.bar.zones.remove(&Island::Tray);
         crate::groups::tidy(&mut self.bar.app_folders);
         if let Some(pins) = &mut self.bar.start_pins {
             crate::start::tidy(pins, &mut self.bar.start_folders);
@@ -624,6 +743,50 @@ mod tests {
         let c = Config::parse("[bar]\norder = [\"cpu\", \"pill\", \"apps\", \"tray\", \"status\"]\n[bar.zones]\ntray = \"left\"\nstatus = \"right\"");
         assert_eq!(c.bar.order, [Island::Cpu, Island::Pill, Island::Apps, Island::Status]);
         assert_eq!(c.bar.zones, [(Island::Status, Zone::Right)].into());
+    }
+    #[test]
+    fn every_screen_has_a_tray_of_its_own() {
+        let mut c = Config::default();
+        let others = ["two".to_string(), "three".to_string()];
+        let pins = |c: &Config, s: Option<&str>| c.bar.tray(s).pins;
+        c.bar.arrange_tray(None, &[], |t| t.pins = vec!["a".into(), "b".into()]);
+        assert_eq!(pins(&c, Some("two")), ["a", "b"], "at first it is the same");
+        // Hidden on the second, it stays on the first, and the third.
+        c.bar.arrange_tray(Some("two"), &others, |t| t.toggle("a"));
+        assert_eq!((pins(&c, None), pins(&c, Some("two")), pins(&c, Some("three"))), (vec!["a".into(), "b".into()], vec!["b".into()], vec!["a".into(), "b".into()]));
+        // And the other way round.
+        c.bar.arrange_tray(None, &others, |t| t.toggle("b"));
+        assert_eq!((pins(&c, None), pins(&c, Some("two")), pins(&c, Some("three"))), (vec!["a".into()], vec!["b".into()], vec!["a".into(), "b".into()]));
+        c.repair();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn a_screen_can_have_its_pills_elsewhere() {
+        let mut c = Config::default();
+        c.bar.arrange_islands(None, |b| b.put(Island::Status, Some(Zone::Right)));
+        let main = (c.bar.order.clone(), c.bar.zones.clone());
+        let on = |c: &Config, s: Option<&str>| (c.bar.islands(s).0.to_vec(), c.bar.islands(s).1.clone());
+        assert_eq!(on(&c, Some("two")), main);
+        c.bar.arrange_islands(Some("two"), |b| b.put(Island::Pill, Some(Zone::Left)));
+        assert_eq!((c.bar.order.clone(), c.bar.zones.clone()), main, "the main one is left alone");
+        let two = on(&c, Some("two"));
+        assert_eq!((two.0[0], two.1.get(&Island::Pill), two.1.get(&Island::Status)), (Island::Pill, Some(&Zone::Left), Some(&Zone::Right)));
+        assert_eq!(on(&c, Some("three")), main);
+        // It is saved, and the main one can change without it.
+        c.repair();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.arrange_islands(None, |b| b.put(Island::Disk, None));
+        assert!(!c.bar.order.contains(&Island::Disk) && on(&c, Some("two")) == two);
+        assert_eq!(c.bar.shows(Island::Disk), two.0.contains(&Island::Disk));
+        c.bar.show(Island::Ai, true);
+        assert!(c.bar.order.contains(&Island::Ai) && c.bar.screens["two"].order.contains(&Island::Ai));
+        // Like the main one again, it follows it.
+        let (order, zones) = (c.bar.order.clone(), c.bar.zones.clone());
+        c.bar.arrange_islands(Some("two"), |b| (b.order, b.zones) = (order, zones));
+        assert!(c.bar.screens.is_empty());
+        // What nobody can do without stays, whatever the file says.
+        let c = Config::parse("[bar.screens.two]\norder = [\"disk\"]");
+        assert!([Island::Pill, Island::Apps, Island::Status, Island::Disk].iter().all(|i| c.bar.screens["two"].order.contains(i)));
     }
     #[test]
     fn zones_are_saved() {
