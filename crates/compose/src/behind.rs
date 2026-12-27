@@ -128,6 +128,10 @@ impl Behind {
             let _ = self.older.Commit();
         }
     }
+    /// All of it, as it is.
+    pub fn scene(&self) -> &ContainerVisual {
+        &self.scene
+    }
     pub fn len(&self) -> usize {
         self.shown.len()
     }

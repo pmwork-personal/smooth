@@ -197,13 +197,13 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
 #[allow(clippy::too_many_arguments)]
 fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
     let c = ui.c;
-    ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
+    ui.slab(r, 17.0, if on { Slab::Tinted } else { Slab::Rest });
     let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
     s.role = Role::Toggle(on);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
-    ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
-    ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
+    ui.slab(i, 18.0, if on { Slab::Full } else { Slab::Rest });
+    ui.p.icon(glyph, i, 16.0, c.text);
     a.cut_left(10.0);
     if let Some(m) = more {
         let b = a.cut_right(22.0);
@@ -217,9 +217,9 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    ui.slab(r, 15.0, if lit { Slab::Full } else { Slab::Rest });
+    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, c.text);
+    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.text } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -406,8 +406,9 @@ fn weather(ui: &mut Ui, r: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let open = st.leads() == Lead::Weather;
-    ui.p.fill(r, ROUND, c.card);
-    let s = ui.spot(rect(r.x, r.y, r.w, r.h.min(CARD)), tr("Weather"), ROUND, Act::Show(if open { Lead::Rest } else { Lead::Weather }));
+    ui.slab(r, ROUND, Slab::Rest);
+    // All of it, with the forecast: it is one box, and the drop goes around that.
+    let s = ui.spot(r, tr("Weather"), ROUND, Act::Show(if open { Lead::Rest } else { Lead::Weather }));
     s.role = Role::Toggle(open);
     s.detail = format!("{}, {}", degrees(st, w.temp), sky_name(w.sky));
     let left = |size| Ui::style(size, 400, c.text, Align::Left);
@@ -491,6 +492,7 @@ fn media_line(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
+    ui.slab(r, ROUND, Slab::Rest);
     ui.p.fill_gradient(r, ROUND, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let s = ui.spot(r, tr("Music"), ROUND, Act::Show(Lead::Media));
     s.detail = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
@@ -534,6 +536,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
+    ui.slab(r, ROUND, Slab::Rest);
     ui.p.fill_gradient(r, ROUND, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
@@ -560,7 +563,7 @@ fn media(ui: &mut Ui, r: Rect) {
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
     if let Some(act) = open {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
-        ui.spot(rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h), tr("Open"), 8.0, act).detail = t.title.clone();
+        ui.spot(rect(top.x - ROOM, top.y - 2.0, (tw + ROOM * 2.0).min(top.w + ROOM), top.h + 4.0), tr("Open"), 12.0, act).detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
@@ -721,7 +724,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
 
 fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
-    ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
+    ui.slab(r, 12.0, if on { Slab::Tinted } else { Slab::Rest });
     let mut a = r.inset(14.0, 0.0);
     if on {
         ui.p.icon(g::CHECK, a.cut_right(20.0), 13.0, c.accent);
@@ -742,7 +745,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 let key = st.tray[i].pin_key.clone();
                 let label = tray_label(st, i);
                 let on = pins.contains(&key);
-                ui.p.fill(r, 13.0, c.card);
+                ui.slab(r, 13.0, Slab::Rest);
                 ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(st, monitor, key));
                 let mut row = r.inset(12.0, 0.0);
                 ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));

@@ -317,6 +317,9 @@ pub struct Page {
     shift: f32,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
+    /// Nothing lights up under the pointer. Instead the drop goes there: `over` is what would light up, and how round it is.
+    pub still: bool,
+    pub over: Option<Place>,
     pub out: Out,
 }
 
@@ -351,6 +354,8 @@ impl Page {
             gone: vec![],
             turned: false,
             held: None,
+            still: false,
+            over: None,
             out: Out::default(),
         })
     }
@@ -1124,6 +1129,16 @@ impl Page {
         let r = self.spot(p)?.r;
         Some(self.of(p).map_or(r, |b| r.offset(b.area.x, b.area.y - b.scroll)))
     }
+    /// Where the drop is to be on the page, and how round that place is. In a list, only as far as that can be seen.
+    pub fn aimed(&self) -> Option<(Rect, f32)> {
+        let p = self.over?;
+        let s = self.spot(p)?;
+        let (r, q) = (s.lit.unwrap_or(s.r), s.glow?);
+        let Some(b) = self.of(p) else { return Some((r, q)) };
+        let r = r.offset(b.area.x, b.area.y - b.scroll);
+        let (t, e) = (r.y.max(b.area.y), r.bottom().min(b.area.bottom()));
+        (e - t > 12.0).then(|| (rect(r.x, t, r.w, e - t), q))
+    }
     /// Whether a place can be seen, or has been scrolled away.
     pub fn in_view(&self, p: Place) -> bool {
         let Some((b, r)) = self.of(p).zip(self.place(p)) else { return true };
@@ -1156,6 +1171,8 @@ impl Page {
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.lit.unwrap_or(s.r), s.glow?))));
+        self.over = glow.filter(|_| self.still).map(|g| g.0);
+        let glow = glow.filter(|_| !self.still);
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {

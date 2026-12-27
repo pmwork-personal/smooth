@@ -8,7 +8,7 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Behind, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Aim, Backdrop, Behind, Bitmap, Gfx, GlassStyle, Layer, Liquid, LiquidPanel, Thumbs, OVER};
 use smooth_core::config::{Edge, Island, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
@@ -68,6 +68,10 @@ pub fn panel_owner(w: &What) -> Option<Island> {
 fn holds_the_bar(w: &What) -> bool {
     matches!(w, What::Widget(_)) || panel_owner(w).is_some() && !matches!(w, What::Shot)
 }
+/// How soon to look again at something that moves.
+const SOON: Duration = Duration::from_millis(12);
+/// How far beside a part of a pill the pointer still means it.
+const BETWEEN: f32 = 12.0;
 /// How long a bar that hides stays after something of it was closed.
 const STAY: Duration = Duration::from_secs(1);
 /// Whoever has just closed something may want the next thing on the bar, so it does not leave at once.
@@ -185,6 +189,14 @@ pub struct Overlay {
     carriers: Vec<(Island, Carrier)>,
     /// Live pictures of the windows under the bar, for the edge of the glass.
     behind: Option<Behind>,
+    /// The glass of the apps and the drop on it, if they are drawn by us, and where the pointer is over them.
+    liquid: Option<Liquid>,
+    points: Option<f32>,
+    /// Which pill the drop is on, and whether one that is pointed at is still too high for it, on its way back from a panel.
+    on: Option<Island>,
+    shrinks: bool,
+    /// How often it could not be made. Then the glass stays as it is.
+    unmade: u32,
     /// When a panel that opens or closes has come to rest.
     rests_at: Option<Instant>,
     pop: Option<Surface>,
@@ -265,6 +277,11 @@ impl Overlay {
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), None)?,
             behind,
+            liquid: None,
+            points: None,
+            on: None,
+            shrinks: false,
+            unmade: 0,
             rests_at: None,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -414,6 +431,7 @@ impl Overlay {
         let panel = around(shown().filter(|s| !resting(s)).chain(self.pop.iter()).map(|s| s.rect).reduce(both));
         // All islands have their middle at one height, except for a pill that has grown for a message.
         let line = shown().filter(resting).map(|s| s.rect).find(|r| r.h <= views::bar::PILL_H).map(|r| r.cy() * self.scale);
+        let over: Vec<_> = [&self.sheet, &self.menu, &self.tip].into_iter().flatten().filter_map(|s| around(Some(s.rect))).collect();
         let Some(behind) = &mut self.behind else { return vec![] };
         let mut list: Vec<smooth_platform::behind::Place> = vec![];
         if on {
@@ -423,6 +441,10 @@ impl Overlay {
                 // What is only under one of them goes in as well, where it belongs in the order.
                 let there = smooth_platform::behind::list((l + m.x, t + m.y, r + m.x, b + m.y));
                 list = smooth_platform::behind::merged(list, there);
+            }
+            // The same for what lies over those, or somewhere else.
+            for (l, t, r, b) in over {
+                list = smooth_platform::behind::merged(list, smooth_platform::behind::list((l + m.x, t + m.y, r + m.x, b + m.y)));
             }
         }
         let (dx, dy) = (self.m.x, self.m.y);
@@ -591,16 +613,32 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
-        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        // Magnified apps reach above the bar, and so does the drop that is over them.
+        let high = st.cfg.bar.magnify || self.liquid.is_some();
+        let apps = places.iter().find(|i| i.0 == Island::Apps && high).map(|i| i.1);
+        let on_apps = |p: &Panel| apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy()));
+        let dropped = self.liquid.is_some();
+        let on_bar = |p: &Panel| dropped && places.iter().any(|i| i.1.contains(p.from.cx(), p.from.cy()));
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(_) => layout::above(
+                    st,
+                    cx.ctx,
+                    p.from,
+                    s,
+                    if on_apps(p) {
+                        19.0
+                    } else if on_bar(p) {
+                        17.0
+                    } else {
+                        9.0
+                    },
+                ),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
-                _ => layout::above(st, cx.ctx, p.from, s, 10.0),
+                _ => layout::above(st, cx.ctx, p.from, s, if on_apps(p) || on_bar(p) { 17.0 } else { 10.0 }),
             }
         };
         // An open folder of Start lies over the panel, below menus.
@@ -667,6 +705,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        self.flood(st);
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
             self.pictures(motion);
@@ -675,6 +714,144 @@ impl Overlay {
         Ok(())
     }
 
+    /// The pills are glass that is drawn by us, as long as they are pills, and over what is pointed at there is a drop.
+    fn flood(&mut self, st: &State) {
+        if self.liquid.as_ref().is_some_and(|l| l.dead()) {
+            self.unmade += 1;
+            self.liquid = None;
+        }
+        if self.unmade >= 3 || !matches!(self.style.backdrop, Backdrop::Live) {
+            self.liquid = None;
+        } else if let (None, Some(b), Ok(root)) = (&self.liquid, &self.behind, self.bars.Parent()) {
+            let size = (self.m.w as f32, self.m.h as f32);
+            match Liquid::new(&self.gfx, b, &root, &self.bars, size, st.cfg.bar.edge == Edge::Top, self.scale, smooth_platform::util::white(&self.m.name)) {
+                Ok(l) => self.liquid = Some(l),
+                Err(_) => self.unmade += 1,
+            }
+        }
+
+        if let Some(l) = &self.liquid {
+            l.dress(st.pal.accent, !st.pal.dark);
+        }
+        self.flow();
+        for (_, s) in &mut self.bar {
+            if self.liquid.is_none() {
+                let _ = s.glass.bare(None);
+            }
+            // The drop says what is pointed at, so nothing has to light up as well.
+            s.page.still = self.liquid.is_some();
+        }
+        for s in [&mut self.pop, &mut self.fold].into_iter().flatten() {
+            s.page.still = self.liquid.is_some();
+        }
+        self.pane();
+        self.drip();
+    }
+    /// Panels get the same glass while they are there.
+    fn pane(&mut self) {
+        let (Some(l), Some(b)) = (&mut self.liquid, &self.behind) else { return };
+        fn panel(s: &Surface, grown: bool, open: bool) -> LiquidPanel<'_> {
+            LiquidPanel { glass: &s.glass, grown, open, below: vec![], glides: false, drops: true, frosted: None }
+        }
+        let bars = self.bar.iter().map(|b| panel(&b.1, true, true));
+        let pop = self.pop.iter().map(|s| panel(s, false, true));
+        let gone = self.leaving.iter().map(|(s, c)| panel(s, c.is_some(), false));
+        // These lie on others of ours, and have to show them.
+        let root = |s: &Option<Surface>| s.as_ref().map(|s| s.glass.root.clone());
+        let low: Vec<_> = [Some(self.bars.clone()), root(&self.pop)].into_iter().flatten().collect();
+        let high: Vec<_> = low.iter().cloned().chain(root(&self.sheet)).chain(root(&self.fold)).collect();
+        let over = [(&self.sheet, &low), (&self.fold, &low), (&self.menu, &high), (&self.tip, &high)];
+        let over = over.into_iter().filter_map(|(s, below)| {
+            let s = s.as_ref()?;
+            // Nothing at the edge, and all of it 15 pixels in, on a screen at 163 %.
+            let frosted = match s.what {
+                What::Tip(_) => Some(8.0),
+                What::Menu(_) | What::StartFolder(_) => Some(9.2),
+                _ => None,
+            };
+            Some(LiquidPanel { frosted, below: below.clone(), glides: matches!(s.what, What::Tip(_)), drops: matches!(s.what, What::StartFolder(_)), ..panel(s, false, true) })
+        });
+        let all: Vec<_> = bars.chain(pop).chain(gone).chain(over).collect();
+        if l.panels(b, &all).is_err() {
+            self.unmade += 1;
+            self.liquid = None;
+        }
+    }
+    /// The drop goes to what is under the pointer. A pill that it goes around swells to its size.
+    fn drip(&mut self) {
+        let Some(l) = &self.liquid else { return };
+        let k = self.scale;
+        let mut news = false;
+        let now = Instant::now();
+        let (mut aim, mut on) = (None, None);
+        self.shrinks = false;
+        for (i, s) in &self.bar {
+            // It was a panel, and is not as low as a pill yet.
+            let high = low(&s.what) && s.glass.shape(now).rect.h > s.glass.target().rect.h + 3.0 * k;
+            self.shrinks |= high;
+            let over = if !low(&s.what) || high || !self.side.shows(*i) {
+                None
+            } else if let (Island::Apps, Some(x)) = (*i, self.points) {
+                // Among the apps there are no gaps.
+                let far = |b: &&Spot| (b.r.cx() + s.rect.x - x).abs();
+                s.page.out.spots.iter().filter(|b| b.pic.is_some() || matches!(b.act, Act::Toggle(_))).min_by(|a, b| far(a).total_cmp(&far(b))).map(|b| b.r)
+            } else {
+                s.page.aimed().filter(|_| *i != Island::Apps).map(|o| o.0)
+            };
+            let over = over.map(|r| drop_over(r.offset(s.rect.x, s.rect.y), s.rect));
+            let whole = over.is_some_and(|o| o.2);
+            news |= s.glass.swell(if whole { OVER * k } else { 0.0 }).unwrap_or(false);
+            // The light goes with the edge: under the drop it could not be seen.
+            let takes = whole && *i == Island::Pill;
+            let _ = s.glass.lit(!takes);
+            if let Some((r, round, _)) = over {
+                on = Some(*i);
+                aim = Some(Aim { x: r.cx() * k, y: r.cy() * k, w: r.w * k, h: r.h * k, round: round * k, glow: takes as u8 as f32 });
+            }
+        }
+        let opened = self.on.is_some_and(|i| self.bar.iter().any(|b| b.0 == i && !low(&b.1.what)));
+        if aim.is_none() && opened {
+            l.drop_off();
+        } else {
+            l.drop_to(aim);
+            self.on = on;
+        }
+        // Panels have one of their own, and so does the folder that lies on Start.
+        let panels = self.bar.iter().map(|b| &b.1).filter(|s| !low(&s.what)).chain(self.pop.iter()).chain(self.fold.iter());
+        let within = panels.filter_map(|s| s.page.aimed().map(|(r, q)| (s, r.offset(s.rect.x, s.rect.y), q))).last();
+        l.drop_within(within.map(|(s, r, q)| {
+            // Its rim bends what is under it, so it keeps away from icons. Where there are only words beside it, it needs less room.
+            let by = if r.w <= 44.0 {
+                4.0
+            } else if r.h > 80.0 && r.w < 160.0 {
+                6.0
+            } else {
+                3.0
+            };
+            let r = r.inset(-by, -by);
+            (&s.glass, Aim { x: r.cx() * k, y: r.cy() * k, w: r.w * k, h: r.h * k, round: (q + by) * k, glow: 0.0 })
+        }));
+        if news {
+            self.flow();
+        }
+    }
+    /// Tell how the pills move now.
+    fn flow(&mut self) {
+        let Some(l) = &mut self.liquid else { return };
+        // Those on their way out as well.
+        let pills: Vec<_> = self.bar.iter().map(|b| &b.1.glass).chain(self.leaving.iter().filter(|l| l.1.is_some()).map(|l| &l.0.glass)).collect();
+        if l.follow(&pills).is_err() {
+            self.unmade += 1;
+            self.liquid = None;
+        }
+    }
+    /// Something is picked up. The drop lets go until something is pointed at again.
+    pub fn let_drop(&mut self, motion: Motion) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain(self.pop.iter_mut()).chain(self.fold.iter_mut()) {
+            s.page.over = None;
+        }
+        self.magnify(None, motion);
+    }
     /// The picture of a carried window, if any of it is on this screen.
     fn card(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
@@ -897,7 +1074,11 @@ impl Overlay {
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
-        Some(f(&cx, surface))
+        let done = f(&cx, surface);
+        if matches!(s, Slot::Bar(_) | Slot::Pop | Slot::Fold) {
+            self.drip();
+        }
+        Some(done)
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
@@ -914,7 +1095,14 @@ impl Overlay {
             let (lx, ly) = f.local(x, y).or_else(below)?;
             // Above and below its buttons a pill still means them: they are lower than it is, and its edge is what one aims at.
             let level = || f.page.hit(lx, f.rect.h / 2.0).filter(|_| matches!(f.what, What::Island(_)));
-            Some((s, f.page.hit(lx, ly).or_else(level)))
+            // And between two of them it means the nearer one, or whatever follows the pointer would let go there.
+            let near = || {
+                let there = |b: &&Spot| b.glow.is_some() && matches!(f.what, What::Island(i) if i != Island::Apps);
+                let far = |b: &Spot| (b.r.x - lx).max(lx - b.r.right()).max(0.0);
+                let b = f.page.out.spots.iter().filter(there).min_by(|a, b| far(a).total_cmp(&far(b))).filter(|b| far(b) <= BETWEEN)?;
+                f.page.hit(b.r.cx(), b.r.cy())
+            };
+            Some((s, f.page.hit(lx, ly).or_else(level).or_else(near)))
         })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
@@ -965,7 +1153,11 @@ impl Overlay {
     }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
+    pub fn magnify(&mut self, x: Option<f32>, motion: Motion) {
+        self.points = x;
+        self.drip();
+        // Things are larger in the drop already.
+        let x = x.filter(|_| self.liquid.is_none());
         let _ = match x {
             Some(x) => {
                 let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
@@ -975,7 +1167,9 @@ impl Overlay {
         }
         .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
     }
-    pub fn lens_to(&self, x: f32) {
+    pub fn lens_to(&mut self, x: f32) {
+        self.points = Some(x);
+        self.drip();
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
         let _ = self.lens.follow((x - left) * self.scale);
     }
@@ -1043,6 +1237,7 @@ impl Overlay {
         } else if was == Side::Gone {
             self.wake();
         }
+        self.drip();
         self.mask(st);
     }
     /// The rim of the Start pill glows a little more while the pointer is on it.
@@ -1158,6 +1353,10 @@ impl Overlay {
 
     /// Finish what was scheduled. Returns when to look again.
     pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let seen = self.in_sight();
+        if let Some(l) = &mut self.liquid {
+            l.wake(seen);
+        }
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1207,6 +1406,14 @@ impl Overlay {
         }
         soon(self.rests_at);
         soon(self.hide_at);
+        if self.liquid.as_ref().is_some_and(|l| l.has_panes()) {
+            self.pane();
+        }
+        if self.shrinks {
+            // Nothing else says when it is low enough.
+            self.drip();
+            next = Some(next.map_or(now + SOON, |n| n.min(now + SOON)));
+        }
         next
     }
     pub fn raise(&self) {
@@ -1247,6 +1454,26 @@ fn arrow(spots: &[Spot], dragged: &str) -> Option<Rect> {
     spots.iter().find(opens).map(|s| s.r).filter(|r| first.is_none_or(|x| r.x < x))
 }
 
+/// The drop over a part of a pill that is pointed at, how round it is, and whether it goes around the pill: a square over an icon, around all of the
+/// pill if that is one button, and otherwise as wide as the part. It is always a little higher than the pill.
+fn drop_over(part: Rect, pill: Rect) -> (Rect, f32, bool) {
+    if part.w <= 44.0 {
+        // The icons of the tray are close to each other.
+        let side = if pill.h >= views::bar::PILL_H { pill.h + OVER * 2.0 } else { pill.h + 6.0 };
+        return (rect(part.cx() - side / 2.0, pill.cy() - side / 2.0, side, side), side * 0.3, false);
+    }
+    let all = pill.inset(-OVER, -OVER);
+    if part.w >= pill.w - 14.0 {
+        return (all, all.h / 2.0, true);
+    }
+    // Words begin right at the edge of a part, and the rim of the drop bends what is under it.
+    let (l, r) = ((part.x - 8.0).max(all.x), (part.right() + 8.0).min(all.right()));
+    (rect(l, all.y, r - l, all.h), 17.0, false)
+}
+/// Is this as low as the bar, and part of it?
+fn low(what: &What) -> bool {
+    matches!(what, What::Island(_) | What::AppFolder(_))
+}
 /// Is this a panel at the bar? One that has grown out of its island is kept in the place of the island.
 fn beside_the_bar(s: Slot, what: &What) -> bool {
     matches!(s, Slot::Pop | Slot::Bar(_)) && !matches!(what, What::Island(_))
@@ -1296,6 +1523,21 @@ mod tests {
         assert_eq!(with_panel(low, Edge::Top, rect(5200.0, -516.0, 500.0, 212.0), 8.0), (5120, -532, 6560, -296));
         // A panel that is no taller than the bar changes nothing.
         assert_eq!(with_panel(bar, Edge::Bottom, rect(5200.0, 1950.0, 500.0, 62.0), 8.0), bar);
+    }
+    #[test]
+    fn the_drop_takes_the_shape_of_what_is_pointed_at() {
+        let pill = rect(100.0, 300.0, 260.0, 40.0);
+        // An icon of the tray: a square, on the middle of it.
+        let (r, round, whole) = drop_over(rect(140.0, 304.0, 32.0, 32.0), pill);
+        assert!(!whole && r.w == r.h && r.cx() == 156.0 && r.cy() == pill.cy() && r.h > pill.h && round < r.h / 2.0);
+        // One of two parts.
+        let (r, _, whole) = drop_over(rect(104.0, 304.0, 120.0, 32.0), pill);
+        assert_eq!((r.x, r.right(), r.h, whole), (96.0, 232.0, 50.0, false));
+        // All of it is one button.
+        assert_eq!(drop_over(rect(104.0, 304.0, 252.0, 32.0), pill), (pill.inset(-5.0, -5.0), 25.0, true));
+        // Nothing reaches further out than that.
+        let (r, ..) = drop_over(rect(90.0, 304.0, 120.0, 32.0), pill);
+        assert_eq!(r.x, 95.0);
     }
     #[test]
     fn refreshes_do_not_starve_pending_window_previews() {

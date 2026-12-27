@@ -29,8 +29,8 @@ README is still the original's, so where the two disagree, this page is right.
   under *Settings → Bar*, gives that screen its own arrangement: which pills, in what order, at which side. It has a button to go back.
 - **Tray icons are pinned, hidden and sorted for each screen alone.** A new screen begins like the main one; after the first change none of them follows another.
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
-- The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to three
-  quarters and gets stronger (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried
+- The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to the
+  middle and gets stronger (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried
   and dropped: at rest it should not move.
 - **While something is open, a click anywhere else closes it** and does nothing more: on the desktop, on another window, on another screen, between the
   icons of a pill. An invisible window takes it (`win::guard`). Not for previews, the settings and the switcher, and not over a video in full screen on
@@ -74,15 +74,21 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 
 ### Glass
 
-Black and see-through. It darkens whatever is behind it, adds no colour of its own, and is black over black. Along the edge the colour behind shows
-stronger, but never whiter than it is.
+Black and see-through: over black it is black, and only its rim is left. Everything behind it is live, never a still picture, and may be a video.
 
-At the edge the glass is almost clear and bends what is behind it, live, as on a Mac. How that looks was settled in many small steps, so change it with care:
-
-- It is nowhere quite clear. At the very edge there is about a tenth of the blur; quite clear glass there did not look good.
-- From there the blur gets stronger slowly and over a long way: on a pill until its middle, on a panel some 40 units in. A short way makes the frost look like
-  a box in clear glass, and so do square corners.
-- It is never a still picture, not even for a moment. What is behind may be a video.
+- **Pills and panels** are clear glass with a black tint that bends what is behind it all around the edge and parts the colours there. Pills are a little
+  blurred, by about a fifth of what frost would be. Panels are frosted so softly that nothing behind them can be made out, and a quarter of the light comes
+  through. Neither is blurred at the edge, and the blur sets in slowly, over a long way. Grey frost was tried, and was too grey over black.
+- **Tiles, fields, sliders and switches** are only a fine edge on the glass, without grey plates. What is on is lit purple from below, like the Start pill.
+- **A drop of clear glass** is over what the pointer is on, everywhere on the bar and on its panels, in Start and in the tray card, instead of a highlight.
+  A box that is one button gets it around all of it, like the weather with its forecast. It glides from one thing to the next, stretches on the
+  way, and magnifies what is in it: a rounded square on icons, as wide as the part on others, and around the whole pill if that is one button. Such a pill
+  grows with it, so both look like one larger drop, and the purple light of the Start pill is on the edge of that.
+- Labels and previews stay clear of it. It lets go while something is dragged.
+- **Menus, tips, the settings and folder cards in Start** are the same glass as panels, and show what of ours is below them. On menus, tips and folder cards all of the blur is there
+  right behind the edge: their words begin near it, and the icons below would show between them.
+- **The light theme** bends in the same way, with a slight white frost (63 % white) instead of the black. Over something black that is grey, which cannot be helped.
+- Only the card of a window that is being dragged still has the glass from before.
 
 ### Windows
 
@@ -123,6 +129,7 @@ At the edge the glass is almost clear and bends what is behind it, live, as on a
 | What a panel was opened for | `Lead` and `Front` in `shell/state.rs`, `shares` in `views/quick.rs`, `shape` in `views/home.rs` |
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
 | Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
+| Liquid glass and the drop | `compose/liquid.rs`, `compose/liquid.hlsl`; `flood`, `pane`, `drip` and `drop_over` in `shell/overlay.rs`; how it looks: `PILL`, `PANE`, `DROP`, `TINT` in `liquid.rs` |
 | The clear edge of the glass | `clear_edge` in `compose/glass.rs`, `compose/behind.rs`, `platform/behind.rs`, `look_behind` in `shell/overlay.rs` |
 
 Good to know before changing any of it:

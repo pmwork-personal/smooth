@@ -481,7 +481,7 @@ impl App {
     /// The windows under the bar, for the edge of its glass.
     fn look_behind(&mut self) {
         os::behind::heard();
-        let bends = self.visible && !self.game && self.st.pal.dark && !self.solid() && !self.wallpaper_glass();
+        let bends = self.visible && !self.game && !self.solid() && !self.wallpaper_glass();
         let mut all = vec![];
         for s in &mut self.screens {
             all.extend(s.look_behind(bends));

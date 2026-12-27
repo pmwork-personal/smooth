@@ -232,7 +232,26 @@ pub enum Kind {
     Quiet,
 }
 
+/// How far words are from the edge of a place that has nothing around them. Nearer, the rim of the drop would bend them.
+pub const ROOM: f32 = 11.0;
+/// What a tile, a field or a button looks like on the glass.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Slab {
+    /// Something that lies there.
+    Rest,
+    /// Something to put things in: a field, the tube of a slider.
+    Sunk,
+    /// It is on, and has words on it.
+    Tinted,
+    /// It is on, and that is all it says.
+    Full,
+}
+
 impl<'a, 'p> Ui<'a, 'p> {
+    /// A piece of glass on the glass: hardly any body, and light along its edge.
+    pub fn slab(&self, r: Rect, q: f32, look: Slab) {
+        slab(self.p, &self.c, r, q, look);
+    }
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         Ui { p, st, c: st.pal, out: Out::default(), ctx }
     }
@@ -279,7 +298,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 16.0, self.c.card);
+        self.slab(r, 16.0, Slab::Rest);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -305,13 +324,15 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.spot(r, label, r.h / 2.0, act)
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
-        let (bg, fg) = match kind {
-            Kind::Primary => (self.c.accent, self.c.on_accent),
-            Kind::Normal => (self.c.track, self.c.text),
-            Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+        let (look, fg) = match kind {
+            Kind::Primary => (Some(Slab::Full), self.c.text),
+            Kind::Normal => (Some(Slab::Rest), self.c.text),
+            Kind::Quiet => (None, self.c.dim),
         };
         let q = (r.h / 2.0).min(14.0);
-        self.p.fill(r, q, bg);
+        if let Some(look) = look {
+            self.slab(r, q, look);
+        }
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -332,19 +353,35 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
-        self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.track });
+        self.slab(t, 12.0, if on { Slab::Full } else { Slab::Sunk });
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
+        self.p.circle(
+            x,
+            t.cy(),
+            8.5,
+            if on {
+                if self.c.dark {
+                    self.c.text
+                } else {
+                    Color::WHITE
+                }
+            } else {
+                self.c.dim
+            },
+        );
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.p.fill(r, q, self.c.track);
+        self.slab(r, q, Slab::Sunk);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
+        self.slab(fill, q, Slab::Full);
+        // What to take hold of. It is thin, so that it never lies on the icon.
+        let (w, h) = (4.0f32.min(r.h * 0.2), r.h * 0.42);
+        self.p.fill(rect(fill.right() - r.h * 0.2 - w, r.cy() - h / 2.0, w, h), w / 2.0, if self.c.dark { self.c.text.alpha(0.9) } else { Color::WHITE });
         if let Some(gl) = glyph {
-            self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+            self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.text);
         }
         let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
@@ -352,11 +389,12 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.value = v;
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        self.slab(r, 12.0, Slab::Sunk);
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(cell, 9.5, self.c.raised.alpha(self.c.raised.a * 0.6));
+                self.slab(cell, 9.5, Slab::Rest);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
             let s = self.spot(cell, label, 9.5, act.clone());
@@ -365,7 +403,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        let q = (r.h / 2.0).min(14.0);
+        self.slab(r, q, Slab::Sunk);
+        if on {
+            self.p.fill(r, q, self.c.raised.alpha(self.c.raised.a * 0.5));
+        }
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
@@ -459,10 +501,34 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
 }
 
+/// See `Ui::slab`. Only an edge, with light from above on it. What is on is lit by the accent from below, as the Start pill is.
+pub fn slab(p: &Painter, c: &Palette, r: Rect, q: f32, look: Slab) {
+    if !p.sees(r) {
+        return;
+    }
+    let a = |v: f32| c.accent.alpha(v);
+    // Light on black glass, and shade on white.
+    let line = |v: f32| if c.dark { Color::WHITE.alpha(v) } else { Color::BLACK.alpha(v * 0.7) };
+    let (fill, rim) = match look {
+        Slab::Rest => {
+            let (top, low) = if c.dark { (0.02, 0.008) } else { (0.16, 0.064) };
+            (vec![(0.0, Color::WHITE.alpha(top)), (1.0, Color::WHITE.alpha(low))], [(0.0, line(0.19)), (0.5, line(0.07)), (1.0, line(0.12))])
+        }
+        // Light collects at the bottom.
+        Slab::Sunk => {
+            let deep = if c.dark { Color::WHITE } else { Color::BLACK };
+            (vec![(0.0, deep.alpha(0.03)), (1.0, deep.alpha(0.075))], [(0.0, line(0.08)), (0.5, line(0.06)), (1.0, line(0.2))])
+        }
+        Slab::Tinted => (vec![(0.0, a(0.0)), (0.4, a(0.03)), (0.75, a(0.17)), (1.0, a(0.46))], [(0.0, line(0.19)), (0.5, a(0.3)), (1.0, a(1.0))]),
+        Slab::Full => (vec![(0.0, a(0.05)), (0.4, a(0.14)), (0.75, a(0.4)), (1.0, a(0.75))], [(0.0, line(0.24)), (0.5, a(0.5)), (1.0, a(1.0))]),
+    };
+    p.fill_gradient(r, q, &fill, false);
+    p.stroke_gradient(r, q, 1.0, &rim);
+}
 /// How far from what shows the pictures are loaded.
 const AHEAD: f32 = 1200.0;
 pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
-    p.fill(r, r.h * 0.26, c.track);
+    slab(p, c, r, r.h * 0.26, Slab::Rest);
     let l: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }

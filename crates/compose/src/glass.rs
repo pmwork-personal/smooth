@@ -199,6 +199,9 @@ pub struct Glass {
     pub above: ContainerVisual,
     anchor: Cell<(f32, f32)>,
     values: RefCell<[Animated; 5]>,
+    /// See `swell` and `lit`.
+    swell: RefCell<Animated>,
+    lit: Cell<bool>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
@@ -206,6 +209,12 @@ pub struct Glass {
     frost: RefCell<Option<SpriteVisual>>,
     /// Part of the bar, and not something that lies over it.
     level: Cell<bool>,
+    /// Somebody else draws it, see `bare`.
+    bare: Cell<Option<(f32, f32)>>,
+    /// The glass itself, without what is on it.
+    look: ContainerVisual,
+    /// Everything but the shadow.
+    things: ContainerVisual,
     /// The clear edge with the picture of the bar, and with that of the panel.
     edges: RefCell<Vec<ContainerVisual>>,
     /// Higher than this it is a panel; zero while there is no clear edge.
@@ -218,11 +227,11 @@ mod rim {
     pub const HIGH: f32 = 46.0;
     pub const ROOM: f32 = 12.0;
     /// How strong the line is, and how far down that is at rest and under the pointer. It has a colour along the lowest third, which
-    /// rises to three quarters, and it fades with the height.
-    pub const LINE: [(f32, f32, f32); 5] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.17), (0.15, 0.76, 0.42), (0.35, 0.89, 0.72), (0.5, 1.0, 1.0)];
+    /// rises to the middle, and it fades with the height.
+    pub const LINE: [(f32, f32, f32); 5] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.5), (0.15, 0.76, 0.65), (0.35, 0.89, 0.83), (0.5, 1.0, 1.0)];
     /// The same for the line that the glow is made of. That one fades sooner on its way up: a blur evens out what is next to each other,
     /// and the glow would look as strong at the top as at the bottom.
-    pub const LIGHT: [(f32, f32, f32); 6] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.17), (0.03, 0.664, 0.33), (0.1, 0.72, 0.53), (0.27, 0.84, 0.79), (0.5, 1.0, 1.0)];
+    pub const LIGHT: [(f32, f32, f32); 6] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.5), (0.03, 0.664, 0.596), (0.1, 0.72, 0.717), (0.27, 0.84, 0.873), (0.5, 1.0, 1.0)];
     /// How far the glow reaches, as a deviation.
     pub const GLOW: f32 = 2.6;
     /// How much of the line and of the glow there is at rest. All of it is there under the pointer.
@@ -239,9 +248,10 @@ impl Glass {
     pub fn new(gfx: &Rc<Gfx>, overlay: (f32, f32)) -> Result<Glass> {
         let c = &gfx.compositor;
         let props = c.CreatePropertySet()?;
-        for n in NAMES.iter().chain(&[h!("ax"), h!("ay")]) {
+        for n in NAMES.iter().chain(&[h!("ax"), h!("ay"), h!("s")]) {
             props.InsertScalar(n, 0.0)?;
         }
+        props.InsertScalar(h!("q"), 1.0)?;
         let expr = |e: &HSTRING| -> Result<ExpressionAnimation> {
             let x = c.CreateExpressionAnimationWithExpression(e)?;
             x.SetReferenceParameter(h!("g"), &props)?;
@@ -268,12 +278,14 @@ impl Glass {
         let clear = c.CreateContainerVisual()?;
         clear.StartAnimation(h!("Offset"), &pos3)?;
         clear.StartAnimation(h!("Size"), &size)?;
-        body.Children()?.InsertAtTop(&clear)?;
+        let look = c.CreateContainerVisual()?;
+        body.Children()?.InsertAtTop(&look)?;
+        look.Children()?.InsertAtTop(&clear)?;
         let (backdrop, panel, tint, edge) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         for v in [&backdrop, &panel, &tint, &edge] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
-            body.Children()?.InsertAtTop(v)?;
+            look.Children()?.InsertAtTop(v)?;
         }
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
@@ -290,8 +302,10 @@ impl Glass {
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
 
-        let kids = root.Children()?;
-        kids.InsertAtTop(&shadow)?;
+        let things = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&shadow)?;
+        root.Children()?.InsertAtTop(&things)?;
+        let kids = things.Children()?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
@@ -312,11 +326,16 @@ impl Glass {
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
+            swell: RefCell::new(Animated::new(0.0)),
+            lit: Cell::new(true),
             visible: Cell::new(false),
             pressed: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             level: Cell::new(false),
+            bare: Cell::new(None),
+            look,
+            things,
             edges: RefCell::new(vec![]),
             high: Cell::new(0.0),
         })
@@ -326,6 +345,57 @@ impl Glass {
     pub fn flat(&self) -> Result<()> {
         self.level.set(true);
         self.shadow.SetIsVisible(false)
+    }
+    /// Somebody else draws the glass while it is this low: up to the first height it is all theirs, from the second on it is this one again,
+    /// and between them one passes into the other. `None`: it is always this one.
+    pub fn bare(&self, low: Option<(f32, f32)>) -> Result<()> {
+        if self.bare.replace(low) == low {
+            return Ok(());
+        }
+        for v in [&self.look.cast::<Visual>()?, &self.rim.cast()?] {
+            match low {
+                Some((from, to)) => v.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp((g.h - {from}) / {}, 0, 1)", to - from)))?)?,
+                None => {
+                    v.StopAnimation(h!("Opacity"))?;
+                    v.SetOpacity(1.0)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Lay the glass of somebody else under what is on this one.
+    pub(crate) fn lay(&self, v: &SpriteVisual) -> Result<()> {
+        self.root.Children()?.InsertBelow(v, &self.things)
+    }
+    /// The same, but over the glass of this one, and cut to its shape.
+    pub(crate) fn line(&self, v: &SpriteVisual) -> Result<()> {
+        self.content.Parent()?.Children()?.InsertBelow(v, &self.content)
+    }
+    pub(crate) fn things(&self) -> &ContainerVisual {
+        &self.things
+    }
+    /// The pill under the selector gets as large as that, by `by` on each side. What is on it stays as it is. Whether that is news.
+    pub fn swell(&self, by: f32) -> Result<bool> {
+        let mut a = self.swell.borrow_mut();
+        if a.target() == by {
+            return Ok(false);
+        }
+        drive(&self.gfx.compositor, &self.props, h!("s"), &mut a, by, Some(Spring::new(21.0, 0.9)), Instant::now())?;
+        Ok(true)
+    }
+    /// Whether the coloured rim is there, or somebody else shows it.
+    pub fn lit(&self, on: bool) -> Result<()> {
+        if self.lit.replace(on) != on {
+            let a = self.gfx.compositor.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(1.0, on as u8 as f32)?;
+            a.SetDuration(span(Duration::from_millis(160)))?;
+            self.props.StartAnimation(h!("q"), &a)?;
+        }
+        Ok(())
+    }
+    /// Its shape, on its way: `px`, `py`, `w`, `h` and the radius of its corners, the point that stays put, and how much it has swollen.
+    pub fn moves(&self) -> ([Animated; 5], (f32, f32), Animated) {
+        (*self.values.borrow(), self.anchor.get(), *self.swell.borrow())
     }
     /// For glass that lies on other glass. The live backdrop only knows what is behind the window, so
     /// without this the text underneath would shine through. Call it before `style`.
@@ -338,7 +408,7 @@ impl Glass {
         Ok(())
     }
     /// A formula in which `g` is the shape.
-    fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
+    pub(crate) fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         Ok(x)
@@ -513,23 +583,23 @@ impl Glass {
     /// that becomes a panel.
     pub fn glow(&self, color: Color, scale: f32) -> Result<()> {
         let warm = self.glow.take().map(|old| {
-            let _ = self.root.Children().and_then(|k| k.Remove(&old.all));
+            let _ = self.things.Children().and_then(|k| k.Remove(&old.all));
             old.warm.get()
         });
         let c = &self.gfx.compositor;
         let room = (rim::ROOM * scale).ceil();
-        let size = self.expr(&HSTRING::from(format!("Vector2(g.w + {0}, g.h + {0})", room * 2.0)))?;
+        let size = self.expr(&HSTRING::from(format!("Vector2(g.w + 2 * g.s + {0}, g.h + 2 * g.s + {0})", room * 2.0)))?;
         let part = || -> Result<ContainerVisual> {
             let v = c.CreateContainerVisual()?;
             v.StartAnimation(h!("Size"), &size)?;
             Ok(v)
         };
         let all = part()?;
-        all.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {room}, g.py - g.h * g.ay - {room}, 0)")))?)?;
+        all.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - g.s - {room}, g.py - g.h * g.ay - g.s - {room}, 0)")))?)?;
         let way = c.CreateRoundedRectangleGeometry()?;
         way.SetOffset(Vector2 { X: room + 0.5, Y: room + 0.5 })?;
-        way.StartAnimation(h!("Size"), &self.expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        way.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        way.StartAnimation(h!("Size"), &self.expr(h!("Vector2(Max(g.w + 2 * g.s - 1, 0), Max(g.h + 2 * g.s - 1, 0))"))?)?;
+        way.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(Min(g.r, g.h / 2) + g.s - 0.5, Min(g.r, g.h / 2) + g.s - 0.5)"))?)?;
         let warm = warm.unwrap_or(false);
         let mut stops = vec![];
         let mut stroke = |fades: &[(f32, f32, f32)]| -> Result<ShapeVisual> {
@@ -572,8 +642,8 @@ impl Glass {
         all.Children()?.InsertAtTop(&halo)?;
         all.Children()?.InsertAtTop(&line)?;
         let (low, high) = (rim::HIGH * 1.1 * scale, HIGH * scale);
-        all.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp(({high} - g.h) / {}, 0, 1)", high - low)))?)?;
-        self.root.Children()?.InsertBelow(&all, &self.above)?;
+        all.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("g.q * Clamp(({high} - g.h) / {}, 0, 1)", high - low)))?)?;
+        self.things.Children()?.InsertBelow(&all, &self.above)?;
         self.glow.replace(Some(Light { all, line, halo, stops, warm: Cell::new(warm) }));
         Ok(())
     }

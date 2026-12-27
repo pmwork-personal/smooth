@@ -107,7 +107,7 @@ pub fn draw(ui: &mut Ui) {
     let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
     ui.center(&initial, pic, 13.5, 600, c.on_accent);
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    ui.spot(me.inset(-ROOM, -1.0), tr("Account settings"), 19.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in [
         // Behind a menu, so that no single click turns the computer off.
         (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
@@ -145,7 +145,7 @@ fn folder(ui: &mut Ui, q: Rect, f: &Folder, bare: bool) {
         return;
     }
     let b = rect(q.cx() - 22.0, q.y + 5.0, 44.0, 44.0);
-    ui.p.fill(b, 13.0, ui.c.track);
+    ui.slab(b, 13.0, Slab::Rest);
     for (n, id) in f.apps.iter().take(4).enumerate() {
         let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s);
         ui.picture(&IconRef::App(key.clone()), rect(b.x + 4.0 + (n % 2) as f32 * 19.0, b.y + 4.0 + (n / 2) as f32 * 19.0, 17.0, 17.0));

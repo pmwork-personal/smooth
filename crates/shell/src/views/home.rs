@@ -340,7 +340,8 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let title = smooth_core::i18n::month_year(st.day);
     let w = ui.p.measure(&title, 14.0, 600) + 34.0;
     let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
+    // The rim of the drop bends what is under it, so words keep away from that.
+    ui.spot(t.inset(-ROOM, 1.0), tr("Whole month"), 12.0, Act::Month).role = Role::Toggle(st.month);
     ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
     ui.text(&title, t, 14.0, 600, c.text);
 
@@ -356,21 +357,15 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
             if on {
-                ui.p.fill(q, 12.0, c.accent);
+                ui.slab(q, 12.0, Slab::Full);
             } else if d == today {
                 ui.p.stroke(q, 12.0, 1.5, c.accent);
             }
-            let col = if on {
-                c.on_accent
-            } else if st.month && d.m != st.day.m {
-                c.faint
-            } else {
-                c.text
-            };
+            let col = if st.month && d.m != st.day.m { c.faint } else { c.text };
             ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
             for k in 0..st.agenda(d).len().min(3) {
                 let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.text } else { c.accent });
             }
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
@@ -389,7 +384,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let shown = shape(st, ui.ctx).1;
     for (i, (start, end, title, place, own)) in list.iter().take(shown).enumerate() {
         let mut r = a.cut_top(EVENT).inset(0.0, 2.0);
-        ui.p.fill(r, 11.0, c.card);
+        ui.slab(r, 11.0, Slab::Rest);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });

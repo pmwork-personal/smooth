@@ -85,6 +85,40 @@ Rules that were learned the hard way:
   On the one open panel both blurs are stretched, which does not matter.
 - It should cost hardly more than plain glass, which takes the graphics card about half a millisecond for each frame. The card may be busy with a video.
 
+### Liquid glass
+
+All glass with the live backdrop is drawn by us, in both themes (`compose/liquid.rs`, `liquid.hlsl`): pills, panels, cards, menus, tips, folder cards in Start and the
+settings. The glass described above is what they fall back to, and what the card of a carried window still has. The optics come from
+[rust-glass](https://github.com/MasterKPG/rust-glass) (MIT or Apache-2.0, see `liquid.NOTICE`), written anew for DirectX 11 and cut down to what is used. The
+library itself draws whole windows with an engine of its own.
+
+- **Sources.** Two live pictures the compositor makes of its own scenes: the windows behind (`Behind::scene`), and what is on the pills (`Glass::things`).
+  `GraphicsCaptureItem::CreateFromVisual` turns them into textures. It never looks at the screen, and nothing is kept.
+- **A thread of its own** draws, because the drop must not wait for the rest of the program. It sleeps while nothing changes and while the bar is hidden, and
+  is told through `Wish`. If it fails, `Overlay::flood` tries again, three times at most, and then the glass is the compositor's again.
+- **Sheets.** The pills are on one sheet, and each shows its own part of it. Neighbours are on different strips of that sheet (`LANES`), or a pill that leaves
+  shows through the one that takes its place. The drop is on a sheet above all of them. Every open panel gets one for as long as it is open.
+- **What lies on our own glass** (menus, tips, folder cards, the settings) has to show that as well, and the picture of the windows behind does not have it. So these
+  get a second live picture, of the bar and the panels below them (`Panel::below`, `gather`), which the shader puts on the first (`scene_on`). It is a picture of its
+  own because it is as it is stored, while the other is in floats. Tips glide along the bar, so theirs is one sheet as wide as the screen.
+- **The light theme** is the same glass with white in it instead of black (`Material::white`, `WHITE`), and a fine shade along the edge where the dark one has light.
+- **The drop** goes to what would light up under the pointer: `Page::over`, then `drop_over` for its shape. In a wide one there is text, so that is hardly
+  bent. A pill it goes around swells to its size (`Glass::swell`) and goes on bending, and the drop bends that again. The coloured light of the Start pill
+  goes to the edge of the drop then (`Glass::lit`), as it could not be seen under it.
+  When that pill opens into a panel, the drop fades at once (`Liquid::drop_off`), and comes back only when the panel is nearly as low as a pill again.
+- **Panels, cards and the folder card in Start** have a drop of their own (`Upper`, `Panel::drops`), on a sheet above what is on them. It looks at a second live picture,
+  that of their contents. `Page::aimed` says what it is over: the place that would light up, in a list only as far as that can be seen. Menus and the settings light up as before.
+  On small buttons its rim is thinner and bends less (`Drop::roomy`), or that would be all there is of the icon.
+- **What lies on the glass** (tiles, fields, sliders, switches) is painted by `slab` in `shell/ui.rs`: an edge with light on it, and hardly any body.
+- **From pill to panel** one glass passes into the other between two heights (`PANEL`). Only the compositor decides how much of each is seen. The thread's clock
+  may be ahead, so it goes on drawing the pill far above that (`FAR`); otherwise there can be a frame with no glass at all.
+- **Brightness.** The picture of the windows is in floats, as a video may be brighter than white. They are divided by what white is on that monitor
+  (`util::white`).
+- **Timing.** The compositor sets out about 11 ms later than it is told to (`LATE`). Without that the glass runs up to 19 pixels ahead of the text on it.
+  It is one frame behind the windows it shows.
+
+What costs little: 0.3 to 0.5 ms of graphics per frame on an RTX 5090, only while something changes, and some 50 MB for each screen, 25 to 40 more with a panel open.
+
 ## Movement
 
 `motion` describes springs by angular frequency and damping, and keeps an exact model of each one that runs. When a movement is

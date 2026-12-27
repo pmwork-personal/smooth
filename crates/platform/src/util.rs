@@ -241,6 +241,41 @@ pub fn monitors() -> Vec<Monitor> {
     v.sort_by_key(|m| (!m.primary, m.x, m.y));
     v
 }
+/// How bright ordinary white is on that monitor (`Monitor::name`), counted in 80 nits. 1 without HDR.
+pub fn white(name: &str) -> f32 {
+    use windows::Win32::Devices::Display::*;
+    let (mut paths, mut modes) = (0, 0);
+    unsafe {
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes).is_err() {
+            return 1.0;
+        }
+        let (mut p, mut m) = (vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize], vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize]);
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, p.as_mut_ptr(), &mut modes, m.as_mut_ptr(), None).is_err() {
+            return 1.0;
+        }
+        for p in &p[..paths as usize] {
+            let mut of = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            of.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of_val(&of) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+            if DisplayConfigGetDeviceInfo(&mut of.header) != 0 || text(&of.viewGdiDeviceName) != name {
+                continue;
+            }
+            let mut on = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
+            on.header =
+                DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, size: size_of_val(&on) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+            // The second bit: it is switched on.
+            if DisplayConfigGetDeviceInfo(&mut on.header) != 0 || on.Anonymous.value & 2 == 0 {
+                return 1.0;
+            }
+            let mut w = DISPLAYCONFIG_SDR_WHITE_LEVEL::default();
+            w.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, size: size_of_val(&w) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+            if DisplayConfigGetDeviceInfo(&mut w.header) == 0 && w.SDRWhiteLevel >= 1000 {
+                return w.SDRWhiteLevel as f32 / 1000.0;
+            }
+            return 1.0;
+        }
+    }
+    1.0
+}
 /// A name for the monitor of `Monitor::name` that stays the same after signing in again: its model, and where it is connected.
 pub fn connection(name: &str) -> String {
     let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
@@ -418,6 +453,13 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn white_is_never_darker_than_without_hdr() {
+        let all: Vec<f32> = super::monitors().iter().map(|m| super::white(&m.name)).collect();
+        assert!(all.iter().all(|w| (1.0..=10.0).contains(w)), "{all:?}");
+        assert_eq!(super::white("nowhere"), 1.0);
+        println!("{all:?}");
     }
     #[test]
     fn every_monitor_has_a_name_of_its_own() {

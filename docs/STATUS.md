@@ -1,6 +1,6 @@
 # Where this version is, and what comes next
 
-As of 26 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
+As of 27 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
 work itself: what has been done lately, what is known not to be finished, and the next steps. Bring it up to date with every larger change.
 
 ## Where we are
@@ -9,6 +9,7 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 
 | Change | State |
 |---|---|
+| Liquid glass everywhere, in both themes, and a drop that glides over the bar | New in daily use |
 | Each screen can have its own pills, in its own order and at its own sides, and has its own tray icons | In daily use |
 | The arrow opens the tray icons in a card of its own; a folder of the bar opens where it was clicked; Start slides over instead of hiding a pill | In daily use |
 | Tray icons that programs do not send again are remembered, or found at Explorer | In daily use. What happens after signing in is still to be seen |
@@ -30,36 +31,15 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 
 ## Next steps
 
-### 1. The look of rust-glass, as a version of its own to try
+### 1. The liquid glass
 
-Wanted: a clear lens over the app that is pointed at, gliding from icon to icon and stretching on the way, as the tab bar of
-[rust-glass](https://github.com/MasterKPG/rust-glass) (MIT or Apache-2.0) does it. Edges that part colours, and its frost. Later the same lens on the app in use. It
-should show what such a version costs; the one in daily use stays as it is meanwhile.
+Everything has it but one card, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
-**Tried so far**, off screen with the real code of rust-glass 0.5.0: the lens over a row of 15 app icons looks as it should. On an RTX 5090 at scale 1.625, every
-frame drawn in full:
-
-| Picture | Graphics per frame | Private memory |
-|---|---|---|
-| The apps alone, 1500 × 260 | 0.12 ms | 163 MB |
-| A bar with seven pills, 5120 × 200 | 0.13 ms | 161 MB |
-| The same with a large panel, 5120 × 1400 | 0.25 ms | 418 MB |
-
-Smooth itself takes about 50 MB. Most of the difference is graphics memory.
-
-**The hard part** is what the lens looks through. rust-glass only bends what is drawn in its own window. The way in, without recording the screen: the live scene of
-the windows behind the bar is there already (`compose/behind.rs`), and `GraphicsCaptureItem::CreateFromVisual` makes a texture of it, as `capture.rs` and `pace.rs`
-do. How much that costs on a real bar, and how late the picture is, has to be measured first.
-
-**In this order:**
-
-1. The live scene as a texture, on the real bar: its delay and cost. If either is too much, stop here and think again.
-2. The apps pill with frost, edge and lens from that texture, in a trial copy.
-3. The other pills and the panels.
-4. The lens at rest on the app in use.
-
-**GPUI** is left out at first. It draws a whole window by itself, as rust-glass does, has no glass that bends, and would mean writing every panel again. Arke, which
-is made with it, takes about 110 MB in its main process.
+- HDR video behind it was tried live and is good. Still to try: a busy graphics card, the second monitor for a day, a driver reset. Its memory over many hours.
+- The Tint slider in the settings does nothing to this glass. It could set how black or white that is.
+- The drop at rest on the app in use, as rust-glass has it on the chosen tab.
+- The card of a window that is being dragged still has the older glass.
+- Menus and the settings light up what is pointed at as before; the drop is not there yet.
 
 ### 2. Arke in the same look
 

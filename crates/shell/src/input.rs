@@ -167,6 +167,7 @@ impl App {
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
                         self.grab = Grab::Tray(key, h);
+                        self.screens[n].let_drop(self.motion);
                         self.drag_tray(n, x, y);
                     }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
@@ -174,6 +175,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
+                        self.screens[n].magnify(None, self.motion);
                         self.drag_app(n, x);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
@@ -182,6 +184,7 @@ impl App {
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
+                        self.screens[n].let_drop(self.motion);
                         let grip = self.screens[n].island(i).map_or(0.0, |r| px - r.cx());
                         self.grab = Grab::Island(i, grip);
                         self.drag_island(n, i, x - grip);
@@ -580,9 +583,16 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Island(..) => self.drop_island(),
+            Grab::Island(..) => {
+                self.drop_island();
+                // So that it is pointed at anew.
+                self.hover = None;
+            }
             Grab::Pin(id, slot) => self.drop_pin(n, &id, slot, x, y),
-            Grab::Tray(..) => self.drop_tray(n, true),
+            Grab::Tray(..) => {
+                self.drop_tray(n, true);
+                self.hover = None;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
