@@ -211,6 +211,26 @@ mod tests {
         let width = bar::size(&st, &sh, ctx, Island::Status).0 - status(&original);
         assert!(width > 42.0 && width <= ctx.w * 0.27);
     }
+    #[test]
+    fn the_wheel_changes_the_volume_only_by_the_music() {
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let turns = |st: &State, i, x| bar::turns_volume(st, &sh, ctx, i, x);
+        let bare = bar::size(&st, &sh, ctx, Island::Status).0;
+        assert!(turns(&st, Island::Status, 1.0) && turns(&st, Island::Status, bare - 1.0), "without icons on all of it");
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.pin_key = "app:chat:1".into();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.cfg.bar.toggle_tray_pin("app:chat:1");
+        st.tray.push(icon);
+        let all = bar::size(&st, &sh, ctx, Island::Status).0;
+        let icons = all - bare;
+        assert!(icons > 32.0);
+        assert!(!turns(&st, Island::Status, 1.0) && !turns(&st, Island::Status, icons - 1.0));
+        assert!(turns(&st, Island::Status, icons + 1.0) && turns(&st, Island::Status, all - 1.0));
+        // Nor on Start and the time, or anywhere else.
+        assert!(!turns(&st, Island::Pill, 100.0) && !turns(&st, Island::Apps, 100.0));
+    }
 
     #[test]
     fn pinned_tray_icons_put_the_others_away() {
@@ -418,6 +438,23 @@ mod tests {
         assert!(st.music().is_some() && st.music_until.is_none());
         st.plays(None);
         assert_eq!(wide(&st), rest);
+    }
+    #[test]
+    fn the_volume_is_next_to_the_music() {
+        let sh = shared();
+        for w in [1920.0, 1080.0] {
+            let (ctx, mut st) = screen(w, 1080.0);
+            let wide = |st: &State, i| bar::size(st, &sh, ctx, i).0;
+            let (pill, music) = (wide(&st, Island::Pill), wide(&st, Island::Status));
+            st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            assert_eq!(wide(&st, Island::Pill), pill, "Start stays as it is");
+            assert!(wide(&st, Island::Status) > music + 100.0 && st.speaks());
+            // The pill leaves before it changes.
+            st.volume_until = Some(std::time::Instant::now() + crate::state::LEAVES);
+            assert!(wide(&st, Island::Status) > music + 100.0 && !st.speaks());
+            st.volume_until = Some(std::time::Instant::now());
+            assert_eq!(wide(&st, Island::Status), music);
+        }
     }
     #[test]
     fn three_zones() {

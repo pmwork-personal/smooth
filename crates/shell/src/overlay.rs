@@ -104,6 +104,10 @@ pub enum Side {
     Here,
     /// Only the pill, because it has something to say.
     Pill,
+    /// Only the one with the music, because the volume was changed.
+    Sound,
+    /// These two.
+    Both,
     /// Nothing of it, but there is a panel in the middle of the screen.
     Panel,
     /// Nothing at all, and the window is gone too.
@@ -121,12 +125,16 @@ pub struct Scene {
     pub used: bool,
     pub middle: bool,
     pub news: bool,
+    /// The volume was changed.
+    pub loud: bool,
 }
 impl Side {
     pub fn of(s: Scene) -> Side {
         match s {
             _ if !s.away || s.revealed || s.used => Side::Here,
+            _ if s.news && s.loud => Side::Both,
             _ if s.news => Side::Pill,
+            _ if s.loud => Side::Sound,
             _ if s.middle => Side::Panel,
             _ => Side::Gone,
         }
@@ -135,8 +143,14 @@ impl Side {
         match self {
             Side::Here => true,
             Side::Pill => i == Island::Pill,
+            Side::Sound => i == Island::Status,
+            Side::Both => matches!(i, Island::Pill | Island::Status),
             Side::Panel | Side::Gone => false,
         }
+    }
+    /// Is there something of the bar, but not all of it?
+    fn some(self) -> bool {
+        matches!(self, Side::Pill | Side::Sound | Side::Both)
     }
 }
 
@@ -518,12 +532,17 @@ impl Overlay {
             }
         }
         if self.alone {
+            let music = places.iter().find(|p| p.0 == Island::Status).map(|p| p.1).filter(|_| self.out() == Side::Both);
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                p.1.x = match layout::zone_of(st, self.m.id, Island::Pill) {
+                let x = match layout::zone_of(st, self.m.id, Island::Pill) {
                     Zone::Left => layout::MARGIN,
                     Zone::Middle => ((self.ctx.w - p.1.w) / 2.0).round(),
                     Zone::Right => self.ctx.w - layout::MARGIN - p.1.w,
                 };
+                // Unless the music is there.
+                if music.is_none_or(|m| x + p.1.w + layout::GAP <= m.x || m.right() + layout::GAP <= x) {
+                    p.1.x = x;
+                }
             }
         }
         let mut landing = None;
@@ -858,13 +877,21 @@ impl Overlay {
             self.flow();
         }
     }
+    /// How much of the bar there is to be seen, also while the last of it leaves.
+    fn out(&self) -> Side {
+        if self.side == Side::Gone && self.hide_at.is_some() {
+            self.before
+        } else {
+            self.side
+        }
+    }
     /// Tell how the pills move now.
     fn flow(&mut self) {
+        let side = self.out();
         let Some(l) = &mut self.liquid else { return };
         // While all of them are away nobody looks, and they come back with the picture there is.
         // Until the last one is over the edge, it is as before.
-        let side = if self.side == Side::Gone && self.hide_at.is_some() { self.before } else { self.side };
-        let away = matches!(side, Side::Pill | Side::Panel);
+        let away = side.some() || side == Side::Panel;
         let here = self.bar.iter().map(|(i, s)| {
             let there = !away || side.shows(*i);
             (&s.glass, there, there || self.sinks.is_some())
@@ -1087,6 +1114,10 @@ impl Overlay {
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
         }
     }
+    /// Does the wheel change the volume there, at `x` along the bar?
+    pub fn turns_volume(&self, st: &State, i: Island, x: f32) -> bool {
+        self.island(i).is_some_and(|r| views::bar::turns_volume(st, &self.gfx.shared, self.ctx, i, x - r.x))
+    }
     /// Do something to a surface that may paint.
     pub fn with<R>(&mut self, st: &State, motion: Motion, s: Slot, f: impl FnOnce(&Cx, &mut Surface) -> R) -> Option<R> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -1218,15 +1249,16 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         let dy = if st.cfg.bar.edge == Edge::Bottom { 76.0 } else { -76.0 } * self.scale;
-        // The pill alone comes out from below itself.
-        let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
+        // What is alone comes out from below itself.
+        let alone = self.side.some() || self.side != Side::Here && self.before.some();
+        let far = |r: Rect| if alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         for (i, s, c, on) in list {
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
-            let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
+            let pull = if alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
                 let after = motion.wave(f - first);
                 if i == Island::Apps {
@@ -1253,10 +1285,12 @@ impl Overlay {
         }
         self.before = was;
         if side.shows(Island::Pill) {
-            let alone = side == Side::Pill;
+            let alone = side.some();
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
+        // As wide as it has to be, from the start.
+        self.unseen |= side.some() && side.shows(Island::Status) && !was.shows(Island::Status);
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
@@ -1647,6 +1681,11 @@ mod tests {
         assert_eq!(Side::of(Scene { used: true, news: true, ..away }), Side::Here);
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
+        // The volume brings out the music, and only that.
+        assert_eq!(Side::of(Scene { loud: true, middle: true, ..away }), Side::Sound);
+        assert_eq!(Side::of(Scene { loud: true, news: true, ..away }), Side::Both);
+        assert_eq!(Side::of(Scene { loud: true, ..Default::default() }), Side::Here);
+        assert!(Side::Sound.shows(Island::Status) && !Side::Sound.shows(Island::Pill) && !Side::Both.shows(Island::Apps));
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
     }
 }

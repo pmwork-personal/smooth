@@ -361,6 +361,13 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, ui.c.line));
 }
 
+/// Does the wheel change the volume there, `x` along that island? On the one with the music, but not over the notification icons.
+pub fn turns_volume(st: &State, sh: &Shared, ctx: Ctx, i: Island, x: f32) -> bool {
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: H };
+    tray(&mut f, st, ctx);
+    i == Island::Status && x >= f.x
+}
+
 /// What is playing, between the notification icons and the network, and a line behind it. The player is in the same panel
 /// as they are.
 fn music(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -404,6 +411,30 @@ fn music(f: &mut Flow, st: &State, ctx: Ctx) {
     f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, ui.c.line));
 }
 
+/// How loud it is, next to the music, for a moment after that was changed. Without music it is in the same place.
+fn volume(f: &mut Flow, st: &State, ctx: Ctx) {
+    let (c, from) = (f.c, f.x);
+    let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+    f.gap(12.0);
+    f.icon(volume_glyph(st), 16.0, c.text);
+    f.gap(10.0);
+    f.add((ctx.w * 0.06).clamp(70.0, 120.0).round(), |ui, r| {
+        let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+        ui.p.fill(b, 3.0, c.track);
+        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+    });
+    f.gap(10.0);
+    f.sized(&percent(v), "100%", 13.0, 600, c.text);
+    f.gap(11.0);
+    let r = rect(from + 2.0, 4.0, f.x - from - 4.0, f.h - 8.0);
+    if let Some(ui) = &mut f.ui {
+        let s = ui.spot(r, tr("Volume"), 14.0, Act::Toggle(What::Quick(Quick::Main)));
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.detail = percent(v);
+    }
+    f.add(1.0, |ui, r| ui.p.fill(r.center(1.0, 18.0), 0.0, ui.c.line));
+}
+
 /// The weather, before the network.
 fn weather(f: &mut Flow, st: &State) {
     let Some(w) = &st.weather else { return };
@@ -431,6 +462,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Status => {
             tray(f, st, ctx);
             music(f, st, ctx);
+            if st.loud() {
+                volume(f, st, ctx);
+            }
             f.gap(6.0);
             weather(f, st);
             let from = f.x;
@@ -931,20 +965,6 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
-        }
-        Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
-            f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
-            f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
-            });
-            f.gap(12.0);
-            f.sized(&percent(v), "100%", 13.0, 600, c.text);
-            f.gap(16.0);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

@@ -369,7 +369,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
                 }
-                What::Island(Island::Pill)
+                What::Island(if mode == "volume" { Island::Status } else { Island::Pill })
             }
             _ => return None,
         },

@@ -76,7 +76,7 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Pill) => PILL | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS,
         What::Island(I::Status) => CLOCK | MEDIA | WEATHER | NET | SOUND | POWER | PRIVACY | TRAY | ICONS,
         What::Island(I::Tray) => 0,
         What::Island(I::ShowDesktop) => 0,

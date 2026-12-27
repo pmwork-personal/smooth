@@ -599,7 +599,14 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.music_until];
+        let ends = [
+            self.st.volume_until,
+            self.st.volume_until.map(|t| t - crate::state::LEAVES),
+            self.st.toast.as_ref().map(|t| t.until),
+            self.st.code.as_ref().map(|c| c.until),
+            self.st.shot.map(|s| s.until),
+            self.st.music_until,
+        ];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -670,6 +677,10 @@ impl App {
                 if self.st.music_until.is_some_and(|t| t <= now) {
                     self.st.music_until = None;
                     self.dirty |= topic::MEDIA;
+                }
+                if self.st.volume_until.is_some_and(|t| t <= now) {
+                    self.st.volume_until = None;
+                    self.dirty |= topic::SOUND;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
@@ -1696,8 +1707,9 @@ impl App {
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
-            // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // Nor does what came out alone, while it is pointed at.
+            let on = |i| s.side != Side::Here && s.side.shows(i) && matches!(self.hover, Some((w, Slot::Bar(h), _)) if w == s.input && h == i);
+            let (pointed, listens) = (on(Island::Pill), on(Island::Status));
             let used = panel == Some(false) && !shot || panel.is_none() && menu;
             let stays = self.screens[n].stays(used).filter(|_| away && !full);
             if let Some(t) = stays {
@@ -1709,26 +1721,28 @@ impl App {
                 revealed: self.revealed == Some(id) || stays.is_some(),
                 used,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: pointed || shot || !full && self.news(),
+                // Over a video as well.
+                loud: listens || self.st.speaks(),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
             }
-            if pointed {
+            if pointed || listens {
                 self.after(Tick::Look, 400);
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
+    /// Has the pill something to say that is worth coming out for?
+    fn news(&self) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

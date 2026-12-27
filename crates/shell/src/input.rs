@@ -18,7 +18,7 @@ use smooth_core::start::{self, Drop};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// What the held mouse button is doing. Screens are given by their input window.
@@ -952,8 +952,11 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y).filter(|h| matches!(h.0, Slot::Menu | Slot::Fold) || !self.folded(n)) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        if let Some(What::Island(i @ (Island::Pill | Island::Status))) = self.screens[n].surface(slot).map(|s| &s.what) {
+            if !self.screens[n].turns_volume(&self.st, *i, x) {
+                self.turned = 0;
+                return;
+            }
             // Fine wheels send many small steps.
             self.turned += delta;
             let steps = self.turned / 60;
@@ -981,8 +984,8 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
-        self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
-        self.dirty |= topic::SOUND | topic::PILL;
+        self.st.volume_until = Some(Instant::now() + crate::state::LOUD);
+        self.dirty |= topic::SOUND;
     }
 
     // Text.

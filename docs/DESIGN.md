@@ -215,7 +215,7 @@ that Win is down, and what it would have done with Win+E and the like is done by
 are taken, everything else stays with Windows.
 
 Not everything that changes the volume is a key. A gesture on the touchpad goes straight to Explorer, which shows its bubble. When that window
-appears and the volume changes at the same moment, the window is hidden and the pill speaks instead (`core/bubble.rs`). One without the other is
+appears and the volume changes at the same moment, the window is hidden and the bar speaks instead (`core/bubble.rs`). One without the other is
 somebody else's business: a program that sets the volume by itself, or the brightness, which has the same window.
 
 ## Handing on the keyboard

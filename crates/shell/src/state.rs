@@ -438,12 +438,14 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 /// How long the pill still shows music after it was paused.
 const PAUSED: Duration = Duration::from_secs(20);
+/// How long the bar says how loud it is, and how much of that is for leaving, if it came out only for this.
+pub const LOUD: Duration = Duration::from_millis(1700);
+pub const LEAVES: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
-    Volume,
     Toast,
     Shot,
     Code,
@@ -850,13 +852,19 @@ impl State {
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| t.playing || self.music_until.is_some_and(|t| t > Instant::now()))
     }
+    /// The volume has just been changed, and the bar says how loud it is.
+    pub fn loud(&self) -> bool {
+        self.volume_until.is_some_and(|t| t > Instant::now())
+    }
+    /// Is that worth coming out for? Not to the very end, or the pill would change on its way out.
+    pub fn speaks(&self) -> bool {
+        self.volume_until.is_some_and(|t| t > Instant::now() + LEAVES)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
-            Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
         } else if toast.is_some() {
