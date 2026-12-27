@@ -903,7 +903,9 @@ impl Overlay {
                 self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
-            Some((s, f.page.hit(lx, ly)))
+            // Above and below its buttons a pill still means them: they are lower than it is, and its edge is what one aims at.
+            let level = || f.page.hit(lx, f.rect.h / 2.0).filter(|_| matches!(f.what, What::Island(_)));
+            Some((s, f.page.hit(lx, ly).or_else(level)))
         })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {

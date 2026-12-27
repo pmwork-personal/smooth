@@ -172,6 +172,8 @@ struct Light {
     all: ContainerVisual,
     line: ContainerVisual,
     halo: ContainerVisual,
+    /// Where the colour sets in, at rest and under the pointer.
+    stops: Vec<(CompositionColorGradientStop, f32, f32)>,
     warm: Cell<bool>,
 }
 
@@ -215,12 +217,16 @@ mod rim {
     /// How high the pill is, and how much room the glow needs on each side.
     pub const HIGH: f32 = 46.0;
     pub const ROOM: f32 = 12.0;
-    /// How strong the line is, from the top to the bottom: only the lowest third has a colour, and it comes in softly.
-    pub const LINE: [(f32, f32); 5] = [(0.0, 0.0), (0.64, 0.0), (0.76, 0.1), (0.89, 0.24), (1.0, 0.34)];
+    /// How strong the line is, and how far down that is at rest and under the pointer. It has a colour along the lowest third, which
+    /// rises to three quarters, and it fades with the height.
+    pub const LINE: [(f32, f32, f32); 5] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.17), (0.15, 0.76, 0.42), (0.35, 0.89, 0.72), (0.5, 1.0, 1.0)];
+    /// The same for the line that the glow is made of. That one fades sooner on its way up: a blur evens out what is next to each other,
+    /// and the glow would look as strong at the top as at the bottom.
+    pub const LIGHT: [(f32, f32, f32); 6] = [(0.0, 0.0, 0.0), (0.0, 0.64, 0.17), (0.03, 0.664, 0.33), (0.1, 0.72, 0.53), (0.27, 0.84, 0.79), (0.5, 1.0, 1.0)];
     /// How far the glow reaches, as a deviation.
     pub const GLOW: f32 = 2.6;
     /// How much of the line and of the glow there is at rest. All of it is there under the pointer.
-    pub const REST: (f32, f32) = (0.7, 0.3);
+    pub const REST: (f32, f32) = (0.476, 0.204);
     pub const TIME: u64 = 320;
 }
 
@@ -524,22 +530,30 @@ impl Glass {
         way.SetOffset(Vector2 { X: room + 0.5, Y: room + 0.5 })?;
         way.StartAnimation(h!("Size"), &self.expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
         way.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
-        let ink = c.CreateLinearGradientBrush()?;
-        ink.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        ink.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        for (at, v) in rim::LINE {
-            ink.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(color.alpha(v * color.a)))?)?;
-        }
-        let shape = c.CreateSpriteShapeWithGeometry(&way)?;
-        shape.SetStrokeThickness(scale.max(1.0))?;
-        shape.SetStrokeBrush(&ink)?;
-        let sharp = c.CreateShapeVisual()?;
-        sharp.StartAnimation(h!("Size"), &size)?;
-        sharp.SetBorderMode(CompositionBorderMode::Soft)?;
-        sharp.Shapes()?.Append(&shape)?;
-        // The glow is the line itself, blurred.
+        let warm = warm.unwrap_or(false);
+        let mut stops = vec![];
+        let mut stroke = |fades: &[(f32, f32, f32)]| -> Result<ShapeVisual> {
+            let ink = c.CreateLinearGradientBrush()?;
+            ink.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            ink.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            for &(v, rest, risen) in fades {
+                let stop = c.CreateColorGradientStopWithOffsetAndColor(if warm { risen } else { rest }, ui_color(color.alpha(v * color.a)))?;
+                ink.ColorStops()?.Append(&stop)?;
+                stops.push((stop, rest, risen));
+            }
+            let shape = c.CreateSpriteShapeWithGeometry(&way)?;
+            shape.SetStrokeThickness(scale.max(1.0))?;
+            shape.SetStrokeBrush(&ink)?;
+            let v = c.CreateShapeVisual()?;
+            v.StartAnimation(h!("Size"), &size)?;
+            v.SetBorderMode(CompositionBorderMode::Soft)?;
+            v.Shapes()?.Append(&shape)?;
+            Ok(v)
+        };
+        let (sharp, light) = (stroke(&rim::LINE)?, stroke(&rim::LIGHT)?);
+        // The glow is such a line, blurred. This one is not shown itself.
         let picture = c.CreateVisualSurface()?;
-        picture.SetSourceVisual(&sharp)?;
+        picture.SetSourceVisual(&light)?;
         picture.StartAnimation(h!("SourceSize"), &size)?;
         let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(h!("line"))?.cast()?;
         let soft = c.CreateEffectFactory(&Effect::blur(source, rim::GLOW * scale))?.CreateBrush()?;
@@ -553,7 +567,6 @@ impl Glass {
             v.SetBrush(&soft)?;
             halo.Children()?.InsertAtTop(&v)?;
         }
-        let warm = warm.unwrap_or(false);
         line.SetOpacity(if warm { 1.0 } else { rim::REST.0 })?;
         halo.SetOpacity(if warm { 1.0 } else { rim::REST.1 })?;
         all.Children()?.InsertAtTop(&halo)?;
@@ -561,23 +574,25 @@ impl Glass {
         let (low, high) = (rim::HIGH * 1.1 * scale, HIGH * scale);
         all.StartAnimation(h!("Opacity"), &self.expr(&HSTRING::from(format!("Clamp(({high} - g.h) / {}, 0, 1)", high - low)))?)?;
         self.root.Children()?.InsertBelow(&all, &self.above)?;
-        self.glow.replace(Some(Light { all, line, halo, warm: Cell::new(warm) }));
+        self.glow.replace(Some(Light { all, line, halo, stops, warm: Cell::new(warm) }));
         Ok(())
     }
-    /// The pointer is on it, so the rim glows more, or it has left. `still`: without a transition.
+    /// The pointer is on it, so the rim rises and glows more, or it has left. `still`: without a transition.
     pub fn warm(&self, on: bool, still: bool) -> Result<()> {
         let glow = self.glow.borrow();
         let Some(l) = glow.as_ref().filter(|l| l.warm.replace(on) != on) else { return Ok(()) };
         let c = &self.gfx.compositor;
         let ease = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.3, Y: 0.0 }, Vector2 { X: 0.2, Y: 1.0 })?;
-        for (v, rest) in [(&l.line, rim::REST.0), (&l.halo, rim::REST.1)] {
+        let to = |v: f32| -> Result<ScalarKeyFrameAnimation> {
             let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, if on { 1.0 } else { rest }, &ease)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, v, &ease)?;
             // It takes a little longer to go.
             a.SetDuration(span(Duration::from_millis(if still { 1 } else { rim::TIME * if on { 1 } else { 2 } })))?;
-            v.StartAnimation(h!("Opacity"), &a)?;
-        }
-        Ok(())
+            Ok(a)
+        };
+        l.line.StartAnimation(h!("Opacity"), &to(if on { 1.0 } else { rim::REST.0 })?)?;
+        l.halo.StartAnimation(h!("Opacity"), &to(if on { 1.0 } else { rim::REST.1 })?)?;
+        l.stops.iter().try_for_each(|(s, rest, risen)| s.StartAnimation(h!("Offset"), &to(if on { *risen } else { *rest })?))
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

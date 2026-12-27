@@ -13,6 +13,7 @@ README is still the original's, so where the two disagree, this page is right.
 - **Three zones.** Islands are dragged to the left, the middle or the right, and snap to the nearest. An outline shows where.
 - **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that. Where Start and Home are one panel, the
   three are one button as well; which part was clicked only decides whether the month is open.
+- **Pills have no dead places** above and below their buttons (`Overlay::hit`), and the Start pill none between them.
 - **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, and a click anywhere else
   brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
   with a single app is none.
@@ -25,9 +26,9 @@ README is still the original's, so where the two disagree, this page is right.
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
   (`Island::home`).
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
-- The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close, and both get a little stronger under the
-  pointer (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried and dropped: it should
-  not move.
+- The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to three
+  quarters and gets stronger (`Glass::glow` and `warm`, numbers in `glass::rim`). It fades as the pill becomes a panel. A line that ran around it was tried
+  and dropped: at rest it should not move.
 - **While something is open, a click anywhere else closes it** and does nothing more: on the desktop, on another window, on another screen, between the
   icons of a pill. An invisible window takes it (`win::guard`). Not for previews, the settings and the switcher, and not over a video in full screen on
   another screen.

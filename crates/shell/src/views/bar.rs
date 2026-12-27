@@ -806,7 +806,15 @@ fn lead(f: &mut Flow, st: &State) {
     if let Some(ui) = f.ui.as_mut().filter(|ui| super::hub::fits(st, ui.ctx)) {
         // They open the same panel, so they are one button. Which part was meant only decides what the panel begins with.
         let whole = rect(4.0, 4.0, x - 8.0, h - 8.0);
-        ui.out.spots.iter_mut().filter(|s| s.r.right() <= x).for_each(|s| (s.lit, s.glow) = (Some(whole), Some(whole.h / 2.0)));
+        let mut parts: Vec<_> = ui.out.spots.iter_mut().filter(|s| s.r.right() <= x).collect();
+        parts.sort_by(|a, b| a.r.x.total_cmp(&b.r.x));
+        let edges: Vec<f32> = parts.windows(2).map(|w| (w[0].r.right() + w[1].r.x) / 2.0).collect();
+        for (i, s) in parts.into_iter().enumerate() {
+            (s.lit, s.glow) = (Some(whole), Some(whole.h / 2.0));
+            // Without gaps: what lights up as one answers everywhere.
+            let from = if i == 0 { 0.0 } else { edges[i - 1] };
+            s.r = rect(from, 0.0, edges.get(i).copied().unwrap_or(x) - from, h);
+        }
     }
 }
 /// How wide that is. What the pill has to say comes after it.
