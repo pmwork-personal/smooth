@@ -20,10 +20,16 @@ fn parts(st: &State, ctx: Ctx) -> Option<(f32, f32)> {
 pub fn fits(st: &State, ctx: Ctx) -> bool {
     parts(st, ctx).is_some()
 }
-/// As high as Home, whatever is searched for or opened.
+/// As high as Home, whatever is searched for or opened. While something is searched for, only Start is left.
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let (phone, start) = parts(st, ctx).unwrap_or((0.0, start::W));
-    (phone + start + LINE + home::W, home::size(st, ctx).1.max(560.0).min(ctx.h - 24.0))
+    let sides = if start::searching(st) { 0.0 } else { phone + LINE + home::W };
+    (start + sides, home::size(st, ctx).1.max(560.0).min(ctx.h - 24.0))
+}
+/// While only Start is left of it: how wide it is as a whole, and where in that Start is. It stays in that place.
+pub fn tucked(st: &State, ctx: Ctx) -> Option<(f32, f32)> {
+    let (phone, start) = parts(st, ctx).filter(|_| start::searching(st))?;
+    Some((phone + start + LINE + home::W, phone))
 }
 /// Where Start is in it.
 pub fn start_part(st: &State, ctx: Ctx, r: Rect) -> Rect {
@@ -31,6 +37,9 @@ pub fn start_part(st: &State, ctx: Ctx, r: Rect) -> Rect {
     rect(r.x + phone, r.y, start, r.h)
 }
 pub fn draw(ui: &mut Ui) {
+    if start::searching(ui.st) {
+        return start::draw(ui);
+    }
     let a = ui.p.area();
     let (left, start) = parts(ui.st, ui.ctx).unwrap_or((0.0, start::W));
     let line = |ui: &Ui, x: f32| ui.p.fill(rect(x - LINE, 18.0, LINE, a.h - 36.0), 0.0, ui.c.line);
@@ -62,8 +71,10 @@ mod tests {
         let tall = size(&st, on(3150.0));
         st.month = true;
         st.recent = vec![("a".into(), "b".into()); 6];
+        assert_eq!((size(&st, on(3150.0)), tucked(&st, on(3150.0))), (tall, None));
+        // Searching leaves only Start, as wide and as high as it was.
         st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
-        assert_eq!(size(&st, on(3150.0)), tall);
+        assert_eq!((size(&st, on(3150.0)), tucked(&st, on(3150.0))), ((640.0, tall.1), Some((tall.0, phone::W + LINE))));
         st.cfg.bar.together = false;
         assert!(!fits(&st, on(3150.0)));
     }

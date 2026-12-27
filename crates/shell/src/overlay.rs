@@ -518,7 +518,14 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
-                    s.glass.set_anchor(side(*i), edge.1)?;
+                    if s.what == What::Hub && what == What::Hub {
+                        // Its sides come and go. What is between them must not move meanwhile, so that is where it is held.
+                        if s.rect.w != r.w {
+                            s.glass.set_anchor(((r.x - s.rect.x) / (s.rect.w - r.w)).clamp(0.0, 1.0), edge.1)?;
+                        }
+                    } else {
+                        s.glass.set_anchor(side(*i), edge.1)?;
+                    }
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.

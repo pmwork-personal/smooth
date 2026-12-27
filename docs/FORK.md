@@ -49,7 +49,8 @@ opens lies over its neighbours instead of making the panel taller, and it slides
 | Arrow | The tray icons that are not on the bar, over the bar itself |
 
 - In the whole player, the title leads to the program that plays. The cover folds the player away again, or leads there too without a weather to go back to.
-- **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size while searching and with the month open. On a narrower
+- **Start and Home are one panel**, with a line between them, where the screen has room. It keeps its size with the month open. While something is typed
+  into the search, the sides fold away, and the middle stays where it is (`hub::tucked`). On a narrower
   screen Start gets fewer columns, and below that they are two panels again. *Settings → Bar → Start and notifications together* turns it off.
 - **A folder in Start** opens as a card over the page, out of its tile. A click beside it closes only the card. Its name is changed right there.
 - **Pins are dragged** with their picture on the pointer, and the others make room; those that change rows fade over instead of crossing the others. Held for a

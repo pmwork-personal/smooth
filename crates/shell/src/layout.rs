@@ -104,6 +104,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             Zone::Middle if i == Island::Pill => 0.5,
             Zone::Middle => (cx(i).unwrap_or(pill) < pill) as u8 as f32,
         };
+        // Without its sides, what is left of Start stays where it is in the whole.
+        let hold = match crate::views::hub::tucked(st, *ctx).filter(|_| i == Island::Pill && s == crate::views::hub::size(st, *ctx)) {
+            Some((whole, left)) => {
+                let find = |v: &[Placed<Island>]| v.iter().find(|p| p.kind == i).map(|p| (p.x, p.w));
+                let at = find(&grow(&placed, i, whole, hold, ctx.w, GAP, MARGIN)).map(|p| p.0 + left);
+                at.zip(find(&placed)).filter(|(_, old)| old.1 != s.0).map_or(hold, |(at, old)| (at - old.0) / (old.1 - s.0))
+            }
+            None => hold,
+        };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;

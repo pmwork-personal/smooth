@@ -313,6 +313,8 @@ pub struct Page {
     turned: bool,
     /// The pins of Start while one of them is moved.
     pins: Option<Pins>,
+    /// How far to the side what was on the page before is on the page as it is now, in pixels.
+    shift: f32,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
     pub out: Out,
@@ -342,6 +344,7 @@ impl Page {
             focus: None,
             caret: None,
             pins: None,
+            shift: 0.0,
             wave: None,
             marquee: None,
             sprites: HashMap::new(),
@@ -361,6 +364,8 @@ impl Page {
     /// The list that was there fades out under the new one, then goes.
     fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
         let out = cx.motion.content_out();
+        let at = px(old.area, cx.scale);
+        old.clip.SetOffset(Vector3 { X: at.x + self.shift, Y: at.y, Z: 0.0 })?;
         fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
         self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
         Ok(())
@@ -390,6 +395,33 @@ impl Page {
         }
         // Opened or closed since: what it looked like is still needed.
         let turns = self.out.fold.filter(|f| f.open != cx.st.month && !sized && !swap);
+        // The large panel loses its sides or gets them back: they fade where they were, while the glass closes over them.
+        let tucks = sized && swap && *w == What::Hub;
+        self.shift = if tucks { moved.0.round() } else { 0.0 };
+        if tucks {
+            let next = cx.gfx.layer()?;
+            self.root.Children()?.InsertAtBottom(&next.visual)?;
+            let old = std::mem::replace(&mut self.chrome, next);
+            let kids = self.root.Children()?;
+            // All of it but the field for the search: that is in both, and twice of it would light up.
+            let (field, was, left) = ((views::start::FIELD * k).round(), glass_was, (-self.shift).max(0.0));
+            let middle = p.w.min(was);
+            let out = cx.motion.content_out();
+            for part in [rect(0.0, 0.0, left, p.h), rect(left + middle, 0.0, was - left - middle, p.h), rect(left, field, middle, p.h - field)] {
+                if part.w < 1.0 {
+                    continue;
+                }
+                let v = cx.gfx.compositor.CreateSpriteVisual()?;
+                v.SetSize(Vector2 { X: was, Y: p.h })?;
+                v.SetOffset(Vector3 { X: self.shift, Y: 0.0, Z: 0.0 })?;
+                v.SetBrush(old.brush())?;
+                v.SetClip(&cx.gfx.compositor.CreateInsetClipWithInsets(part.x, part.y, was - part.right(), p.h - part.bottom())?)?;
+                kids.InsertAbove(&v, &self.chrome.visual)?;
+                fade(&v, None, 0.0, out, Duration::ZERO)?;
+                self.gone.push((self.root.clone(), v.cast()?, Instant::now() + out));
+            }
+            kids.Remove(&old.visual)?;
+        }
         let lead = std::mem::replace(&mut self.lead, cx.st.leads());
         let moves = lead != self.lead && !self.out.blocks.is_empty() && !sized && !swap;
         let before = match turns {

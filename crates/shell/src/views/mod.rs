@@ -159,7 +159,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         // Nothing of the one half may flicker when the other changes, so even the results only take the place of the list.
-        What::Hub => ("hub".into(), st.draft(Field::Search).is_empty().to_string()),
+        What::Hub => ("hub".into(), start::searching(st).to_string()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
@@ -167,7 +167,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
-    let side = if *w == What::Hub { format!("{:?}", st.tab) } else { String::new() };
+    let side = if *w == What::Hub { format!("{:?}{}", st.tab, start::searching(st)) } else { String::new() };
     Key { shell, content, side }
 }
 
@@ -301,6 +301,6 @@ mod tests {
         assert_eq!((change(&hub, &notes), hub.lists(&notes)), (Change::Content, (false, true)));
         st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("a"));
         let found = key(&st, &What::Hub);
-        assert_eq!((change(&notes, &found), notes.lists(&found)), (Change::Content, (true, false)));
+        assert_eq!((change(&notes, &found), notes.lists(&found)), (Change::Content, (true, true)));
     }
 }

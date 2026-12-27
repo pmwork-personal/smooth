@@ -8,6 +8,8 @@ use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 const PAD: f32 = 18.0;
+/// The field for the search ends above this.
+pub const FIELD: f32 = PAD + 48.0 + 4.0;
 pub const W: f32 = 640.0;
 const TILE: f32 = 92.0;
 /// How many tiles fit next to each other.
