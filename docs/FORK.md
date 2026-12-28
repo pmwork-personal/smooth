@@ -116,7 +116,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
   [Arke](https://github.com/Koimsurai/Arke), a separate project under AGPL-3.0. The official Arke works too, but where both are there, Lens does it. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
 - **Lens with one click**, in the welcome screen and under Settings → General → Folders. It is the installer from its page, for this account only, and it runs only if the
-  signature is right for that file and version (`KEY` in `core/arke.rs`; as long as that is empty, nothing is fetched). It updates itself, and is removed like any app.
+  signature is right for that file and version (`KEY` in `core/arke.rs`). It updates itself, and is removed like any app.
 - **The accent colour** goes to Lens while it runs: it says on its windows what they are like (`ArkeSeeThrough`), and hears the colour the same way (`SmoothAccent`). For the official Arke
   only `accent` in its settings changes, and only while none of its windows is open: it reads them when it starts, so it ends for a moment and comes back. Switched off, it gets its own colour back.
 - **The glass** is inside the windows of Lens: the finished picture of it (`Liquid::sheet_of`) is a layer right under what Lens draws, so it goes with the window in everything.

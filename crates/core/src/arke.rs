@@ -6,8 +6,8 @@ use serde_json::Value;
 const REPO: &str = "pmwork-personal/smooth-lens";
 /// What GitHub says about its newest release.
 pub const NEWEST: &str = "https://api.github.com/repos/pmwork-personal/smooth-lens/releases/latest";
-/// The key its releases are signed with, as it is built into Lens itself. Empty as long as there is none: then nothing is fetched.
-pub const KEY: &str = "";
+/// The key its releases are signed with, as it is built into Lens itself.
+pub const KEY: &str = "RWRdH2gVcfdkTKU1ipOKpTLJ8yZb6sRqyxW01ofpypoTJCni9pA9667T";
 /// Its installer has no reason to be bigger than this.
 pub const LARGEST: u64 = 96 << 20;
 

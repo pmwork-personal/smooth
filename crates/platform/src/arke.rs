@@ -29,9 +29,6 @@ pub enum Wrong {
 /// Fetch the newest installer, make sure it is signed, and let it install Lens for this account. `part` hears from 0 to 1 how much
 /// of it is here.
 pub fn install(mut part: impl FnMut(f32)) -> std::result::Result<(), Wrong> {
-    if say::KEY.is_empty() {
-        return Err(Wrong::Silence);
-    }
     let setup = web::get(say::NEWEST).ok().and_then(|t| say::newest(&t)).ok_or(Wrong::Silence)?;
     let signature = web::get(&setup.signature).map_err(|_| Wrong::Silence)?;
     let bytes = web::fetch(&setup.url, say::LARGEST as usize, |n| part((n as f32 / setup.size as f32).min(1.0))).map_err(|_| Wrong::Silence)?;
@@ -222,7 +219,7 @@ mod tests {
         assert!(!signed(b"test", SIGNATURE, &setup("test"), KEY));
         // By somebody else, or not at all.
         assert!(!signed(b"test", SIGNATURE, &setup("test"), say::KEY) && !signed(b"test", "", &setup("test"), KEY));
-        assert!(say::KEY.is_empty() || PublicKey::from_base64(say::KEY).is_ok());
+        assert!(PublicKey::from_base64(say::KEY).is_ok());
     }
     #[test]
     fn settings_are_written_whole() {
