@@ -1,7 +1,7 @@
 # Smooth Glass
 
 A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0, has
-everything of the original up to 0.6.0, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
+everything of the original up to 0.6.1, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
 
 [DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it.
 

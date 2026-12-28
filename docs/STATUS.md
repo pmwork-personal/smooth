@@ -1,11 +1,11 @@
 # Where this version is, and what comes next
 
-As of 27 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
+As of 28 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
 work itself: what has been done lately, what is known not to be finished, and the next steps. Bring it up to date with every larger change.
 
 ## Where we are
 
-Everything of the original up to 0.6.0 is in, and on top of that, newest first:
+Everything of the original up to 0.6.1 is in, and on top of that, newest first:
 
 | Change | State |
 |---|---|
@@ -28,7 +28,7 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 
 - **Tray icons Smooth has never been told about:** the icon is shown, but a click can only open its program, and there is no menu. Once the program sends it by itself,
   that is known for good.
-- **Not tried live:** full-screen games, input methods, WPA3 and the volume gesture of a touchpad from 0.6.0; giving folders back from Arke to Explorer; the clear
+- **Not tried live:** full-screen games, input methods, WPA3 and the volume gesture of a touchpad from 0.6.0; the bar after the screens were off, a game next to the bar, and login codes from 0.6.1; giving folders back from Arke to Explorer; the clear
   edge after the graphics driver was reset.
 - **All apps** follows the folders that installers made. Vendors that make none stand under their letter, and there are no groups by purpose.
 - While something is open, the wheel does not scroll the windows behind.

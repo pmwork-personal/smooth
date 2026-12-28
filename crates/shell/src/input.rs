@@ -449,7 +449,7 @@ impl App {
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
-            self.close_menu();
+            self.leave_menu();
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
@@ -1147,7 +1147,7 @@ impl App {
         let menu = self.shown.menu.is_some();
         let searching = self.panel().is_some_and(What::has_start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE if self.panel().is_some_and(What::has_start) && !searching && self.st.folder.is_some() => return self.start_folder(None),
             VK_ESCAPE => {
                 match self.st.field {
@@ -1434,7 +1434,8 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let stacked: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = smooth_core::tasks::by_use(&stacked, &self.recent);
                     self.st.switch = self.switch_all.clone();
                     self.st.selected = 0;
                     self.st.drafts.remove(&Field::Filter);

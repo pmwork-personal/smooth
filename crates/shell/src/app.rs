@@ -33,6 +33,20 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
+fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
+    match () {
+        _ if !on_bar && !opened => None,
+        // What is there may be old. The processor's load needs two looks.
+        _ if looks == 0 => Some(0),
+        _ if looks == 1 => Some(250),
+        _ if opened => Some(1000),
+        // A game needs the computer more than the bar does.
+        _ if game => Some(5000),
+        _ => Some(2000),
+    }
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -217,6 +231,8 @@ pub struct App {
     pub revealed: Option<isize>,
     pub game: bool,
     visible: bool,
+    /// How often the computer was measured since the numbers came into view.
+    looks: u32,
     /// The player whose sound moves the bars.
     listening: Option<String>,
     used: (String, i64),
@@ -234,6 +250,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
+    /// are on another virtual desktop.
+    pub recent: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -336,6 +355,7 @@ impl App {
             revealed: None,
             game: false,
             visible: true,
+            looks: 0,
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -346,6 +366,7 @@ impl App {
             in_sight: vec![],
             starting: vec![],
             switch_all: vec![],
+            recent: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -572,29 +593,25 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Can the whole bar be seen on some screen? Next to a game it can, on another one.
+    fn on_show(&self) -> bool {
+        self.visible && self.screens.iter().any(|s| s.side == Side::Here)
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
-        let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && Island::ALL.iter().any(|i| measured(i) && self.st.cfg.bar.shows(*i));
-        if stats && !self.waiting(Tick::Stats) {
-            // Real numbers as soon as possible: the processor's load needs two looks.
-            self.after(
-                Tick::Stats,
-                if self.st.cpu.len() < 2 {
-                    250
-                } else if widget.is_some() {
-                    1000
-                } else {
-                    2000
-                },
-            );
-        } else if !stats {
+        let on_bar = self.on_show() && Island::ALL.iter().any(|i| measured(i) && self.st.cfg.bar.shows(*i));
+        if let Some(ms) = measure_every(on_bar, widget.is_some_and(|i| measured(&i)), self.game, self.looks) {
+            if !self.waiting(Tick::Stats) {
+                self.after(Tick::Stats, ms);
+            }
+        } else {
             self.cancel(Tick::Stats);
+            self.looks = 0;
         }
         // The second hand: a running timer, or a song that is being looked at.
         let player = self.panel() == Some(&What::Quick(Quick::Main)) && self.st.player();
@@ -653,12 +670,12 @@ impl App {
                 self.dirty |= topic::TIMER | if self.panel() == Some(&What::Quick(Quick::Main)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
+                self.looks = self.looks.saturating_add(1);
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
                     _ => None,
                 };
-                let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
-                let disk_bar = bar && self.st.cfg.bar.shows(Island::Disk);
+                let disk_bar = self.on_show() && self.st.cfg.bar.shows(Island::Disk);
                 let ask = StatsAsk {
                     disks: widget == Some(Island::Disk) || disk_bar,
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
@@ -898,6 +915,9 @@ impl App {
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
+                if on {
+                    self.after(Tick::Display, 1500);
+                }
             }
             Ev::Power => {
                 if self.power() {
@@ -1015,10 +1035,14 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
-        let h = wins::root_owner(wins::foreground());
+        let front = wins::foreground();
+        let h = wins::root_owner(front);
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        // A window can belong to another one and still have a place of its own in the list.
+        let own = self.st.wins.iter().any(|w| w.hwnd == front);
+        smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1505,10 +1529,13 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
+                s.mend();
             }
             return;
         }
         self.start_over();
+        // The screens may still be waking up.
+        self.after(Tick::Display, 2000);
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
@@ -1685,6 +1712,7 @@ impl App {
             self.later(Tick::Arke, 5000);
         }
         self.glaze();
+        self.recent.retain(|h| wins::exists(*h));
         self.activated();
         // So much of an open folder has started that it is none any more.
         let gone = |p: &Panel| matches!(&p.what, What::AppFolder(id) if !self.st.row_on(p.monitor).iter().any(|c| c.id() == id));
@@ -2075,7 +2103,7 @@ impl App {
             }
         }
     }
-    /// Return the keyboard to whoever had it.
+    /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
         if self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
@@ -2085,17 +2113,14 @@ impl App {
                 wins::activate(w);
             }
         }
+        self.before = 0;
     }
     /// A click beside everything of ours.
     pub fn outside(&mut self) {
         let alone = self.soft || self.panel().is_none_or(in_the_middle);
         if alone {
             // Only the menu was open, or it belongs to something that stays.
-            self.close_menu();
-            if self.shown.panel.is_none() {
-                self.hand_back();
-                self.before = 0;
-            }
+            self.leave_menu();
         } else {
             self.close(true);
         }
@@ -2110,6 +2135,14 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Close the menu when nothing comes after it that would have the keyboard.
+    pub fn leave_menu(&mut self) {
+        self.close_menu();
+        // An open panel goes on using it. One that opened by itself never had it.
+        if self.shown.panel.is_none() || self.soft {
+            self.hand_back();
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
         self.shown.tip = None;
@@ -2119,8 +2152,11 @@ impl App {
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
-                if wins::foreground() != h {
-                    self.before = wins::foreground();
+                let front = wins::foreground();
+                if front != h {
+                    if !self.screens.iter().any(|s| s.input == front) {
+                        self.before = front;
+                    }
                     win::focus(h);
                 }
             }
@@ -2495,6 +2531,7 @@ impl App {
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
+            self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
@@ -2633,6 +2670,21 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_next_to_a_game_is_still_measured() {
+        assert_eq!(measure_every(true, false, true, 30), Some(5000));
+        assert_eq!(measure_every(true, false, false, 30), Some(2000));
+        assert_eq!(measure_every(false, true, true, 30), Some(1000));
+        assert_eq!(measure_every(false, false, true, 30), None);
+    }
+    /// Such as when Win brings the bar back over a game.
+    #[test]
+    fn old_numbers_are_replaced_at_once() {
+        assert_eq!(measure_every(true, false, true, 0), Some(0));
+        assert_eq!(measure_every(true, false, true, 1), Some(250));
+        assert_eq!(measure_every(true, false, true, 2), Some(5000));
+    }
 
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
