@@ -119,6 +119,9 @@ run the two on one PC.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
+**Something wrong?** Tell about it under [Issues](https://github.com/pmwork-personal/smooth-glass/issues). [What helps](CONTRIBUTING.md#reporting-a-problem): your build of Windows, your
+screens and their scaling, and what you did just before. Look at a screenshot before you post it: everybody can see it.
+
 **Updates** come from inside. When there is a new version on this page, the pill says so; a click shows what is new, and *Update now* brings it. If the new version
 does not start, the old one takes its place again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
