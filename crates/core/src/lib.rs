@@ -32,5 +32,7 @@ pub mod usage;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 
-/// The one place the product name lives.
-pub const APP: &str = "Smooth";
+/// The name of the program, as people see it.
+pub const APP: &str = "Smooth Glass";
+/// The one its folder with the settings has, and its entry among what starts with Windows. It stays, or both would be lost.
+pub const KEPT: &str = "Smooth";

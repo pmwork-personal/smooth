@@ -41,7 +41,7 @@ pub fn data_dir() -> PathBuf {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join(smooth_core::KEPT)
 }
 
 /// The file name of the program that started this one, in small letters. `None` if that is gone.

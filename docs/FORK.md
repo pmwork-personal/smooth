@@ -1,4 +1,4 @@
-# This version of Smooth
+# Smooth Glass
 
 A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0, has
 everything of the original up to 0.6.0, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
@@ -113,6 +113,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
 - **Updates** come from the releases of this version, and are installed with a click.
+- **Its name** is Smooth Glass wherever people see it (`APP`). The folder with the settings and the entry among what starts with Windows are still called Smooth
+  (`KEPT`), as are the program file and the sentences in the languages.
 
 ## Where it is in the code
 

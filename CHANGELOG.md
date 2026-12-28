@@ -5,7 +5,7 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 2026.12.1
 
-The first version of its own. It has everything of Smooth 0.6.0 by fursonek, and this on top.
+The first version of Smooth Glass. It has everything of Smooth 0.6.0 by fursonek, and this on top.
 
 ### New
 

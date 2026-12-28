@@ -1,11 +1,11 @@
 <p align="center"><img src="docs/images/bar.jpg" width="100%" alt="The bar: the Start pill with time, weather and bell, and the apps. A round drop of glass rests on the app in use, a square one is on the app under the pointer"></p>
-<h1 align="center">Smooth</h1>
+<h1 align="center">Smooth Glass</h1>
 <p align="center">A shell for Windows 11 made of clear, bending glass: a floating bar, one large panel, and drops that flow together.</p>
-<p align="center"><a href="https://github.com/pmwork-personal/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="docs/FORK.md">How it differs from the program it is based on</a></p>
+<p align="center"><a href="https://github.com/pmwork-personal/smooth-glass/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="docs/FORK.md">How it differs from the program it is based on</a></p>
 
 ![The panel: search, pins and all apps on the left; time, forecast, notifications and calendar on the right](docs/images/panel.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program written in Rust. No browser engine, no
+Smooth Glass takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program written in Rust. No browser engine, no
 background service, no account.
 
 > **Early, and made for one person's taste.** So far it has run on one PC. It is careful with your taskbar, but expect rough edges.
@@ -98,7 +98,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/pmwork-personal/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/pmwork-personal/smooth-glass/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -108,7 +108,7 @@ smooth.exe --install    copies it to your programs, with a shortcut
 
 **Windows will warn you.** The file is not signed, so SmartScreen shows a blue window at the first start, and a virus scanner may be suspicious of a program
 that hardly anybody has yet. It is built by GitHub from the code on this page, not on somebody's computer. You can check that: compare it with `SHA256SUMS.txt`
-of the release, or run `gh attestation verify smooth.exe -R pmwork-personal/smooth`. If you are not sure, do not run it.
+of the release, or run `gh attestation verify smooth.exe -R pmwork-personal/smooth-glass`. If you are not sure, do not run it.
 
 To build it yourself, get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, and run `cargo build --release`; the program is then in
 `target\release`.
@@ -142,7 +142,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/pmwork-personal/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/pmwork-personal/smooth-glass/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
@@ -195,10 +195,10 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Where it comes from, and the licence
 
-Smooth is based on [Smooth by fursonek](https://github.com/fursonek/smooth) and has been changed a great deal since December 2026; [docs/FORK.md](docs/FORK.md) says
+Smooth Glass is based on [Smooth by fursonek](https://github.com/fursonek/smooth) and has been changed a great deal since December 2026; [docs/FORK.md](docs/FORK.md) says
 how. The optics of the glass are those of [rust-glass](https://github.com/MasterKPG/rust-glass).
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under MIT or Apache 2.0. Weather data by
 [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
-Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+Smooth Glass is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

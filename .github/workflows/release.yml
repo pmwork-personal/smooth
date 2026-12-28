@@ -31,7 +31,7 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
-        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
+        run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth Glass ${TAG#v}"
       - run: mkdir out && cp target/release/smooth.exe notes.md out && cd out && sha256sum -t smooth.exe > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -66,4 +66,4 @@ jobs:
           subject-path: out/smooth.exe
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
       # A draft: somebody looks at it, and publishes it by hand. Until then nobody else sees it.
-      - run: gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt --draft --verify-tag --title "Smooth ${TAG#v}" --notes-file out/notes.md
+      - run: gh release create "$TAG" out/smooth.exe out/SHA256SUMS.txt --draft --verify-tag --title "Smooth Glass ${TAG#v}" --notes-file out/notes.md
