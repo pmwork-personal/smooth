@@ -78,13 +78,13 @@ pub fn draw(ui: &mut Ui, step: u8) {
             let r = a.cut_top(60.0).inset(0.0, 4.0);
             ui.card(r);
             let mut q = r.inset(16.0, 0.0);
-            let (about, label) = if st.arke.installed { (tr("It is on this computer already").to_string(), None) } else { super::settings::arke_offer(st) };
+            let (about, label) = if st.arke.lens { (tr("It is on this computer already").to_string(), None) } else { super::settings::arke_offer(st) };
             if let Some(label) = label {
                 let w = ui.p.measure(label, 13.0, 600) + 32.0;
-                ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Normal, Act::ArkeGet).detail = "Arke".into();
+                ui.button(q.cut_right(w).center(w, 32.0), None, label, Kind::Normal, Act::ArkeGet).detail = "Lens".into();
                 q.cut_right(10.0);
             }
-            ui.text(tr("Arke for files and folders"), rect(q.x, q.y + 7.0, q.w, 20.0), 13.5, 600, c.text);
+            ui.text(tr("Lens for files and folders"), rect(q.x, q.y + 7.0, q.w, 20.0), 13.5, 600, c.text);
             ui.text(&about, rect(q.x, q.y + 27.0, q.w, 18.0), 12.0, 400, c.dim);
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
             ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);

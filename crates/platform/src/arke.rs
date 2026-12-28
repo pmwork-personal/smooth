@@ -1,7 +1,8 @@
-//! Bringing Arke onto this computer, and giving it the accent colour of ours. Both only when the user has asked for it.
+//! Bringing Lens, our own version of Arke, onto this computer, and giving either the accent colour of ours. Both only when the user has asked for it.
 use crate::{ask, folders, util, web};
 use minisign_verify::{PublicKey, Signature};
 use smooth_core::arke::{self as say, Setup};
+use smooth_core::folders::{Edition, EDITIONS};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -19,15 +20,18 @@ const ENDS: Duration = Duration::from_secs(15);
 pub enum Wrong {
     /// Nobody answered, or what came was not whole.
     Silence,
-    /// It is not what the maker of Arke has signed.
+    /// It is not what was signed.
     Unsigned,
     /// Its installer did not do it.
     Refused,
 }
 
-/// Fetch the newest installer, make sure it is the maker's, and let it install Arke for this account. `part` hears from 0 to 1 how much
+/// Fetch the newest installer, make sure it is signed, and let it install Lens for this account. `part` hears from 0 to 1 how much
 /// of it is here.
 pub fn install(mut part: impl FnMut(f32)) -> std::result::Result<(), Wrong> {
+    if say::KEY.is_empty() {
+        return Err(Wrong::Silence);
+    }
     let setup = web::get(say::NEWEST).ok().and_then(|t| say::newest(&t)).ok_or(Wrong::Silence)?;
     let signature = web::get(&setup.signature).map_err(|_| Wrong::Silence)?;
     let bytes = web::fetch(&setup.url, say::LARGEST as usize, |n| part((n as f32 / setup.size as f32).min(1.0))).map_err(|_| Wrong::Silence)?;
@@ -38,7 +42,7 @@ pub fn install(mut part: impl FnMut(f32)) -> std::result::Result<(), Wrong> {
         return Err(Wrong::Unsigned);
     }
     // In a folder that nobody but this account may write to, under a name nobody knows before.
-    let dir = util::data_dir().join(format!("arke-{:x}", util::started(std::process::id()) ^ util::now() as u64));
+    let dir = util::data_dir().join(format!("lens-{:x}", util::started(std::process::id()) ^ util::now() as u64));
     let file = dir.join(&setup.file);
     let ready = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &bytes));
     // What will run is what was checked.
@@ -46,7 +50,7 @@ pub fn install(mut part: impl FnMut(f32)) -> std::result::Result<(), Wrong> {
     let done = same && ask::program(&file, &["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"], INSTALLS).is_some();
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_dir(&dir);
-    if done && folders::program().is_some() {
+    if done && folders::arke().lens {
         Ok(())
     } else {
         Err(Wrong::Refused)
@@ -60,7 +64,8 @@ fn signed(bytes: &[u8], signature: &str, setup: &Setup, key: &str) -> bool {
 
 /// The settings of Arke for this account.
 fn settings() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Arke\settings.json"))
+    let which = folders::program().and_then(|p| Edition::of(&p.to_string_lossy())).unwrap_or(&EDITIONS[1]);
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join(which.data).join("settings.json"))
 }
 /// What came of giving it a colour.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,7 +222,7 @@ mod tests {
         assert!(!signed(b"test", SIGNATURE, &setup("test"), KEY));
         // By somebody else, or not at all.
         assert!(!signed(b"test", SIGNATURE, &setup("test"), say::KEY) && !signed(b"test", "", &setup("test"), KEY));
-        assert!(PublicKey::from_base64(say::KEY).is_ok());
+        assert!(say::KEY.is_empty() || PublicKey::from_base64(say::KEY).is_ok());
     }
     #[test]
     fn settings_are_written_whole() {

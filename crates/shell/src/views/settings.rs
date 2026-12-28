@@ -218,20 +218,22 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Folders"));
             let about = match (cfg.general.folders, st.arke) {
                 (Manager::Explorer, _) => tr("In all of Windows, not only here"),
-                (_, os::folders::Arke { installed: false, .. }) => tr("Arke is not on this computer, so Explorer does it"),
-                (_, os::folders::Arke { chosen: false, .. }) => tr("Only here, until you switch it on in Arke too"),
-                _ => tr("Explorer steps in when Arke does not answer"),
+                (_, os::folders::Arke { installed: false, .. }) => tr("Lens is not on this computer, so Explorer does it"),
+                (_, os::folders::Arke { chosen: false, .. }) => tr("Only here, until you switch it on in Lens too"),
+                _ => tr("Explorer steps in when Lens does not answer"),
             };
-            l.pick(tr("Open folders with"), about, picks!(cfg.general.folders, general.folders; "Arke" => Manager::Arke, "Explorer" => Manager::Explorer));
+            let it = |t| st.manager(t);
+            l.pick(tr("Open folders with"), &it(about), picks!(cfg.general.folders, general.folders; &it("Lens") => Manager::Arke, "Explorer" => Manager::Explorer));
             if st.arke.installed {
-                l.toggle(tr("Arke in the accent colour"), tr("It changes while none of its windows is open"), cfg.arke.colour, |c| c.arke.colour ^= true);
-                let about = if st.arke.solid { tr("Not while Arke is pure black or solid: nothing shines through then") } else { tr("The glass of the bar, behind its windows") };
-                l.toggle(tr("Glass behind Arke"), about, cfg.arke.glass, |c| c.arke.glass ^= true);
-            } else {
+                l.toggle(&it(tr("Lens in the accent colour")), tr("It changes while none of its windows is open"), cfg.arke.colour, |c| c.arke.colour ^= true);
+                let about = if st.arke.solid { tr("Not while Lens is pure black or solid: nothing shines through then") } else { tr("The glass of the bar, behind its windows") };
+                l.toggle(&it(tr("Glass behind Lens")), &it(about), cfg.arke.glass, |c| c.arke.glass ^= true);
+            }
+            if !st.arke.lens {
                 let (about, label) = arke_offer(st);
                 match label {
-                    Some(label) => l.button(tr("Get Arke"), &about, label, Act::ArkeGet),
-                    None => drop(l.row(tr("Get Arke"), &about, 0.0)),
+                    Some(label) => l.button(tr("Get Lens"), &about, label, Act::ArkeGet),
+                    None => drop(l.row(tr("Get Lens"), &about, 0.0)),
                 }
             }
             l.button(tr("Windows Explorer"), tr("Always here, whatever opens folders"), tr("Open"), Act::WindowsExplorer);
@@ -319,10 +321,14 @@ fn rows(l: &mut List, p: Page) {
                     (Finder::Windows, _) => tr("Uses the index Windows already keeps"),
                     (Finder::Everything, Some(false)) => tr("Not running, so Windows does it"),
                     (Finder::Arke, Some(false)) if !st.arke.installed => tr("Not installed, so Windows does it"),
-                    (Finder::Arke, Some(false)) => tr("Switch on “Search this PC” in Arke"),
+                    (Finder::Arke, Some(false)) => tr("Switch on “Search this PC” in Lens"),
                     _ => tr("On all disks it knows"),
                 };
-                l.pick(tr("Find them with"), about, picks!(cfg.search.finder, search.finder; "Everything" => Finder::Everything, "Arke" => Finder::Arke, "Windows" => Finder::Windows));
+                l.pick(
+                    tr("Find them with"),
+                    &st.manager(about),
+                    picks!(cfg.search.finder, search.finder; "Everything" => Finder::Everything, &st.manager("Lens") => Finder::Arke, "Windows" => Finder::Windows),
+                );
             }
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
@@ -521,7 +527,7 @@ pub fn arke_offer(st: &State) -> (String, Option<&'static str>) {
         Stage::Fetching(v) => (format!("{} {}", tr("On its way:"), smooth_core::i18n::percent((v * 100.0).round())), None),
         Stage::Ready => (tr("It installs itself…").into(), None),
         Stage::Failed(e) => (e.clone(), Some(tr("Try again"))),
-        _ => (tr("A fast file manager by Koimsurai, fetched from its page").into(), Some(tr("Install"))),
+        _ => (tr("A fast file manager with the same glass, made from Arke").into(), Some(tr("Install"))),
     }
 }
 /// When the bar hides, on each screen with one.

@@ -341,7 +341,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         "welcome2-arke" => {
-            st.arke.installed = true;
+            (st.arke.installed, st.arke.lens) = (true, true);
             What::Welcome(2)
         }
         "welcome2-coming" => {

@@ -10,15 +10,24 @@ pub const MARK: usize = 0x454B_5241;
 /// It comes in two versions: our own one, called Lens, and the official one. Ours goes first where both are there.
 pub struct Edition {
     pub exe: &'static str,
+    /// Its folder in the settings of the account.
+    pub data: &'static str,
     /// What the verbs of Windows name when they call it directly.
     pub class: &'static str,
     /// The entry of its installer in the list of apps.
     pub entry: &'static str,
 }
 pub const EDITIONS: [Edition; 2] = [
-    Edition { exe: "lens.exe", class: "{81363545-2FB7-4108-BBFF-5D9FBBCBA01A}", entry: "{366393E5-9F7D-4DD6-B006-590500C44CC0}_is1" },
-    Edition { exe: "arke.exe", class: "{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}", entry: "{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1" },
+    Edition { exe: "lens.exe", data: "Smooth Lens", class: "{81363545-2FB7-4108-BBFF-5D9FBBCBA01A}", entry: "{366393E5-9F7D-4DD6-B006-590500C44CC0}_is1" },
+    Edition { exe: "arke.exe", data: "Arke", class: "{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}", entry: "{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1" },
 ];
+impl Edition {
+    /// Which one this program is, by the name of its file.
+    pub fn of(exe: &str) -> Option<&'static Edition> {
+        let name = exe.rsplit('\\').next()?.to_lowercase();
+        EDITIONS.iter().find(|e| name == e.exe || name.ends_with(".exe") && name.starts_with(&e.exe.replace(".exe", "-")))
+    }
+}
 /// What the windows of ours go by in the bar.
 pub const LENS: &str = "SmoothGlass.Lens";
 
@@ -55,10 +64,8 @@ pub fn place(path: &str) -> (String, Option<String>) {
 /// The program, if this is one of the commands Arke puts in the settings of Windows. What anybody else wrote there is not ours to judge.
 pub fn program(command: &str) -> Option<&str> {
     let (exe, rest) = command.trim().strip_prefix('"')?.split_once('"')?;
-    let name = exe.rsplit('\\').next()?.to_lowercase();
     let known = matches!(rest.trim(), r#""%1""# | r#"--new-window "%1""# | "--home");
-    let one = EDITIONS.iter().any(|e| name == e.exe || name.starts_with(&e.exe.replace(".exe", "-")));
-    (known && one && name.ends_with(".exe") && exe.contains(":\\")).then_some(exe)
+    (known && Edition::of(exe).is_some() && exe.contains(":\\")).then_some(exe)
 }
 
 #[cfg(test)]

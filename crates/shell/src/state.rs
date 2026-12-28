@@ -765,6 +765,14 @@ impl State {
         let others = self.others(monitor);
         Rc::new(move |c| c.bar.arrange_tray(screen.as_deref(), &others, &f))
     }
+    /// A text about Lens, with the name of the official Arke if only that is here.
+    pub fn manager(&self, text: &str) -> String {
+        if self.arke.installed && !self.arke.lens {
+            text.replace("Lens", "Arke")
+        } else {
+            text.into()
+        }
+    }
     /// When the bar of a screen hides.
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.display_key(monitor))

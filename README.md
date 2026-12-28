@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/bar.jpg" width="100%" alt="The bar: the Start pill with time, weather and bell, and the apps. A round drop of glass rests on the app in use, a square one is on the app under the pointer"></p>
 <h1 align="center">Smooth Glass</h1>
 <p align="center">A shell for Windows 11 made of clear, bending glass: a floating bar, one large panel, and drops that flow together.</p>
-<p align="center"><a href="https://github.com/pmwork-personal/smooth-glass/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="docs/FORK.md">How it differs from the program it is based on</a></p>
+<p align="center"><a href="https://github.com/pmwork-personal/smooth-glass/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="https://github.com/pmwork-personal/smooth-lens">Lens, its file manager</a> · <a href="docs/FORK.md">How it differs from the program it is based on</a></p>
 
 ![The panel: search, pins and all apps on the left; time, forecast, notifications and calendar on the right](docs/images/panel.jpg)
 
@@ -34,6 +34,10 @@ closer look and draw on it. If you do nothing, it goes away by itself, and is in
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it.
+
+**Files and folders** open in [Lens](https://github.com/pmwork-personal/smooth-lens), the file manager that goes with Smooth Glass: tabs, two panes, a search over the whole computer,
+and windows of the same black glass, in the same accent colour. One click brings it, on the welcome screen or under *Settings → General → Folders*. It is a program and a
+project of its own, and Smooth works as well without it: then Explorer does it.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -146,6 +150,7 @@ else talks to the network only once you switch it on:
 | | |
 |---|---|
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/pmwork-personal/smooth-glass/releases) |
+| Getting Lens | nothing about you or your computer, to [GitHub](https://github.com/pmwork-personal/smooth-lens/releases), when you click *Install* |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

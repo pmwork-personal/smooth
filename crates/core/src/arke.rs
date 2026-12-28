@@ -1,13 +1,13 @@
-//! Arke, the file manager: which installer is the newest one, whether that is what its maker signed, and its accent colour.
+//! Lens, our own version of the file manager Arke: which installer is the newest one, and whether it is signed. And the accent colour of either.
 //!
-//! Nothing of Arke is changed. It keeps its own settings, updates itself, and is removed like any other program.
+//! It keeps its own settings, updates itself, and is removed like any other program.
 use serde_json::Value;
 
-const REPO: &str = "Koimsurai/Arke";
+const REPO: &str = "pmwork-personal/smooth-lens";
 /// What GitHub says about its newest release.
-pub const NEWEST: &str = "https://api.github.com/repos/Koimsurai/Arke/releases/latest";
-/// The key its maker signs releases with, as it is built into Arke itself.
-pub const KEY: &str = "RWTaWSr3SFSSunIocrKdQcaM3w3q2qEHs+gw6rfwWnfmm41uuixOzGNm";
+pub const NEWEST: &str = "https://api.github.com/repos/pmwork-personal/smooth-lens/releases/latest";
+/// The key its releases are signed with, as it is built into Lens itself. Empty as long as there is none: then nothing is fetched.
+pub const KEY: &str = "";
 /// Its installer has no reason to be bigger than this.
 pub const LARGEST: u64 = 96 << 20;
 
@@ -38,7 +38,7 @@ pub fn newest(json: &str) -> Option<Setup> {
         let url = text(a, "browser_download_url");
         url.starts_with(&format!("https://github.com/{REPO}/releases/download/")).then_some((url, a.get("size")?.as_u64()?))
     };
-    let file = format!("arke-{version}-setup.exe");
+    let file = format!("lens-{version}-setup.exe");
     let (url, size) = find(&file)?;
     let (signature, _) = find(&format!("{file}.minisig"))?;
     (1..=LARGEST).contains(&size).then_some(Setup { version, file, url, signature, size })
@@ -95,13 +95,13 @@ pub fn told(mark: usize) -> Option<Option<(i32, bool)>> {
 mod tests {
     use super::*;
     fn answer(change: impl Fn(&mut Value)) -> Option<Setup> {
-        let at = |f: &str| format!("https://github.com/Koimsurai/Arke/releases/download/v0.15.1/{f}");
+        let at = |f: &str| format!("https://github.com/pmwork-personal/smooth-lens/releases/download/v0.15.1/{f}");
         let mut v = serde_json::json!({
             "tag_name": "v0.15.1", "draft": false, "prerelease": false,
             "assets": [
-                { "name": "arke-0.15.1.exe", "size": 67_799_552, "browser_download_url": at("arke-0.15.1.exe") },
-                { "name": "arke-0.15.1-setup.exe", "size": 21_810_000, "browser_download_url": at("arke-0.15.1-setup.exe") },
-                { "name": "arke-0.15.1-setup.exe.minisig", "size": 300, "browser_download_url": at("arke-0.15.1-setup.exe.minisig") },
+                { "name": "lens-0.15.1.exe", "size": 67_799_552, "browser_download_url": at("lens-0.15.1.exe") },
+                { "name": "lens-0.15.1-setup.exe", "size": 21_810_000, "browser_download_url": at("lens-0.15.1-setup.exe") },
+                { "name": "lens-0.15.1-setup.exe.minisig", "size": 300, "browser_download_url": at("lens-0.15.1-setup.exe.minisig") },
             ]
         });
         change(&mut v);
@@ -110,12 +110,12 @@ mod tests {
     #[test]
     fn the_newest_installer() {
         let s = answer(|_| {}).unwrap();
-        assert_eq!((s.version.as_str(), s.file.as_str(), s.size), ("0.15.1", "arke-0.15.1-setup.exe", 21_810_000));
-        assert!(s.url.ends_with("/arke-0.15.1-setup.exe") && s.signature.ends_with(".minisig"));
+        assert_eq!((s.version.as_str(), s.file.as_str(), s.size), ("0.15.1", "lens-0.15.1-setup.exe", 21_810_000));
+        assert!(s.url.ends_with("/lens-0.15.1-setup.exe") && s.signature.ends_with(".minisig"));
         // Nothing without a signature, from elsewhere, not for everybody, or far too large.
         assert_eq!(answer(|v| drop(v["assets"].as_array_mut().unwrap().pop())), None);
-        assert_eq!(answer(|v| v["assets"][1]["browser_download_url"] = "https://github.com/Other/Arke/releases/download/v0.15.1/arke-0.15.1-setup.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][2]["browser_download_url"] = "http://github.com/Koimsurai/Arke/releases/download/v0.15.1/a".into()), None);
+        assert_eq!(answer(|v| v["assets"][1]["browser_download_url"] = "https://github.com/Other/smooth-lens/releases/download/v0.15.1/lens-0.15.1-setup.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][2]["browser_download_url"] = "http://github.com/pmwork-personal/smooth-lens/releases/download/v0.15.1/a".into()), None);
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
         assert_eq!(answer(|v| v["tag_name"] = "v0.16.0-rc.1".into()), None);
         assert_eq!(answer(|v| v["tag_name"] = r"v..\x".into()), None);
@@ -125,9 +125,9 @@ mod tests {
     #[test]
     fn a_signature_is_for_one_file_of_one_version() {
         let s = answer(|_| {}).unwrap();
-        assert!(meant("timestamp:1 file:arke-0.15.1-setup.exe version:0.15.1", &s));
-        assert!(!meant("timestamp:1 file:arke-0.14.0-setup.exe version:0.14.0", &s));
-        assert!(!meant("file:arke-0.15.1.exe version:0.15.1", &s) && !meant("", &s));
+        assert!(meant("timestamp:1 file:lens-0.15.1-setup.exe version:0.15.1", &s));
+        assert!(!meant("timestamp:1 file:lens-0.14.0-setup.exe version:0.14.0", &s));
+        assert!(!meant("file:lens-0.15.1.exe version:0.15.1", &s) && !meant("", &s));
     }
     #[test]
     fn what_shines_through() {

@@ -1199,7 +1199,8 @@ impl App {
             Msg::Mended => {
                 self.st.arke = folders::arke();
                 self.dirty |= topic::VIEW;
-                self.say(tr("Folders open in Explorer again"), tr("Arke is gone, but Windows still asked for it"));
+                let about = self.st.manager(tr("Lens is gone, but Windows still asked for it"));
+                self.say(tr("Folders open in Explorer again"), &about);
             }
             Msg::GaveBack(done) => {
                 self.st.arke = folders::arke();
@@ -1207,7 +1208,8 @@ impl App {
                 if done {
                     self.say(tr("Folders open in Explorer again"), tr("Everywhere in Windows"));
                 } else {
-                    self.say(tr("That did not work"), tr("Switch off “Open folders in Arke” in Arke"));
+                    let about = self.st.manager(tr("Switch off “Open folders in Lens” in Lens"));
+                    self.say(tr("That did not work"), &about);
                 }
             }
             Msg::ArkeFetched(v) => {
@@ -1227,9 +1229,9 @@ impl App {
                 match done {
                     Ok(()) => {
                         self.set(|c| (c.general.folders, c.arke.colour) = (Manager::Arke, true));
-                        self.say(tr("Arke is here"), tr("Folders you open from here open in it"));
+                        self.say(tr("Lens is here"), tr("Folders you open from here open in it"));
                     }
-                    Err(_) => self.say("Arke", tr("That did not work")),
+                    Err(_) => self.say("Lens", tr("That did not work")),
                 }
             }
             Msg::ArkeColour(asked, done) => {

@@ -1,8 +1,8 @@
 All pins
 All tray icons on the bar
 Always here, whatever opens folders
-Arke is gone, but Windows still asked for it
-Arke is not on this computer, so Explorer does it
+Lens is gone, but Windows still asked for it
+Lens is not on this computer, so Explorer does it
 As long as none are pinned. Then the others wait behind an arrow
 Based on Smooth by fursonek, with a look and features of its own.
 Clear all
@@ -10,14 +10,14 @@ Copying your folders from Windows
 Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three.
 Everything is on the bar
 Everywhere in Windows
-Explorer steps in when Arke does not answer
+Explorer steps in when Lens does not answer
 Find them with
 Folder
 Folders
 Folders open in Explorer again
 Games
 Folders: {}
-Glass behind Arke
+Glass behind Lens
 Graphics card
 In all of Windows, not only here
 Its Start opens for a moment
@@ -30,10 +30,10 @@ New folder
 New ones arrive here without a banner
 Not installed, so Windows does it
 Not running, so Windows does it
-Not while Arke is pure black or solid: nothing shines through then
+Not while Lens is pure black or solid: nothing shines through then
 On all disks it knows
 One panel for both, on screens with room for it
-Only here, until you switch it on in Arke too
+Only here, until you switch it on in Lens too
 Open Windows Explorer
 Open and rename
 Open folders with
@@ -44,8 +44,8 @@ Pins copied from Windows
 Player in quick settings
 Processor and memory
 Start and notifications together
-Switch off “Open folders in Arke” in Arke
-Switch on “Search this PC” in Arke
+Switch off “Open folders in Lens” in Lens
+Switch on “Search this PC” in Lens
 Take out of the folder
 The folders could not be read. Try again under Start and search in the settings.
 The glass of the bar, behind its windows
@@ -70,12 +70,12 @@ Start and time
 Left
 Middle
 Right
-Arke for files and folders
-Arke in the accent colour
-Arke is here
-A fast file manager by Koimsurai, fetched from its page
+Lens for files and folders
+Lens in the accent colour
+Lens is here
+A fast file manager with the same glass, made from Arke
 Folders you open from here open in it
-Get Arke
+Get Lens
 Install
 It changes while none of its windows is open
 It could not be fetched

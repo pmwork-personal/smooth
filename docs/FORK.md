@@ -106,24 +106,23 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Start folders** are read from Windows' own Start, once.
 - **Do not disturb** is Smooth's own and leaves Windows alone, so banners can show here and not there. *Together with Windows* in the settings makes it one switch for both.
 - **Clear all** removes every notification from Windows as well, one by one. `ClearNotifications` does nothing for a program that is not a package.
-- **Files in Start** are found by Everything, Arke or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
+- **Files in Start** are found by Everything, Lens or Windows, as chosen in the settings. Where the chosen one is missing, Windows does it.
 - **No tray icon is missed.** Some programs do not send theirs again when they are asked, or cannot be asked because they run as administrator. Smooth remembers
   them from one run to the next, and after signing in it finds the ones that Explorer has and it has not.
 - **Tray icons** are told when they are pointed at, so a program can show a window of its own, as System Informer does. It is kept clear
   of the bar and of the card with the icons (`tray::stand`, `tray::appeared`), also where space is reserved for the bar.
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
-- **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
+- **Folders** open in [Lens](https://github.com/pmwork-personal/smooth-lens) if it is there and answers, and in Explorer otherwise. Lens is our own version of
+  [Arke](https://github.com/Koimsurai/Arke), a separate project under AGPL-3.0. The official Arke works too, but where both are there, Lens does it. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
-- **Arke with one click**, in the welcome screen and under Settings → General → Folders. It is the installer its maker publishes, for this account only, and it
-  runs only if the maker's signature is right for that file and version. Nothing of Arke is changed: it updates itself, and is removed like any app.
-- **Arke in the accent colour**, off unless Arke came with that click. Only `accent` in the settings of Arke changes, and only while none of its windows is open:
-  it reads them when it starts, so it ends for a moment and comes back. Switched off, it gets its own colour back.
-- **Glass behind Arke**, off at first, under Settings → General → Folders. Behind each window of Arke is one of ours with the glass of the panels, which hears of every
+- **Lens with one click**, in the welcome screen and under Settings → General → Folders. It is the installer from its page, for this account only, and it runs only if the
+  signature is right for that file and version (`KEY` in `core/arke.rs`; as long as that is empty, nothing is fetched). It updates itself, and is removed like any app.
+- **The accent colour** goes to Lens while it runs: it says on its windows what they are like (`ArkeSeeThrough`), and hears the colour the same way (`SmoothAccent`). For the official Arke
+  only `accent` in its settings changes, and only while none of its windows is open: it reads them when it starts, so it ends for a moment and comes back. Switched off, it gets its own colour back.
+- **The glass** is inside the windows of Lens: the finished picture of it (`Liquid::sheet_of`) is a layer right under what Lens draws, so it goes with the window in everything.
+- **Glass behind the official Arke**, off at first, under Settings → General → Folders. Behind each of its windows is one of ours with the glass of the panels, which hears of every
   move and goes along within it. Mica or Acrylic of that window is off meanwhile, and comes back when the glass goes: when it is switched off, Smooth ends or
-  crashes, and while Windows animates the window. With *Pure black* or a solid background in Arke nothing shines through, so there is no glass then.
-- **Our own version of Arke** (a separate project, under AGPL-3.0) has the glass inside its own windows: the finished picture of the glass (`Liquid::sheet_of`) is a
-  layer right under what Arke draws, so it goes with the window in everything. It says so on its windows (`ArkeSeeThrough`), and Smooth only tells it the accent
-  colour (`SmoothAccent`). See `platform/arke.rs` and `shell/pane.rs`.
+  crashes, and while Windows animates the window. With *Pure black* or a solid background in Arke nothing shines through, so there is no glass then. See `platform/arke.rs` and `shell/pane.rs`.
 - **Updates** come from the releases of this version, and are installed with a click.
 - **Its name** is Smooth Glass wherever people see it (`APP`). The folder with the settings and the entry among what starts with Windows are still called Smooth
   (`KEPT`), as are the program file and the sentences in the languages.
@@ -143,8 +142,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | Running like a drop | `pour`, `drip`, `wobble` and `swell` in `motion`; `Glass::pour`; `drop_in` in `shell/surface.rs` |
 | Tray icons that nobody sent again | `core/tray_kept.rs`, `platform/tray_missed.rs`; `keep`, `from_last_run` and `take_in` in `platform/tray.rs`; `probe missed` prints what Explorer has |
 | Whose cover it is | `core/covers.rs` |
-| Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
-| Getting Arke, and its colour | `core/arke.rs`, `platform/arke.rs` |
+| Lens, Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
+| Getting Lens, and the colour of both | `core/arke.rs`, `platform/arke.rs` |
 | The glass behind Arke | `shell/pane.rs`, `platform/behind.rs` (`below`), `Panel::room` in `compose/liquid.rs` |
 | Who finds files for Start | `core/finding.rs`, `platform/files.rs`, `platform/ask.rs` |
 | Graphics card | `platform/gpu.rs` |

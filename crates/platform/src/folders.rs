@@ -3,7 +3,7 @@
 //! Arke can make itself the program Windows opens folders with. Then a plain start of Explorer may lead to Arke as well, and if
 //! Arke is deleted, folders open nowhere. So Explorer has a way of its own here, and `mend` undoes what is left behind.
 use crate::{ask, util};
-use smooth_core::folders::{self as say, EDITIONS, MARK};
+use smooth_core::folders::{self as say, Edition, EDITIONS, MARK};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::*;
@@ -33,13 +33,17 @@ const END: Duration = Duration::from_secs(15);
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Arke {
     pub installed: bool,
-    /// Windows opens folders with it.
+    /// Our own version of it is, which is called Lens.
+    pub lens: bool,
+    /// Windows opens folders with the one we do.
     pub chosen: bool,
     /// Its windows let nothing through.
     pub solid: bool,
 }
 pub fn arke() -> Arke {
-    Arke { installed: program().is_some(), chosen: registered(CLASSES).is_some(), solid: !crate::arke::shines() }
+    let exe = program();
+    let same = |p: String| exe.as_ref().is_some_and(|e| e.as_os_str().eq_ignore_ascii_case(p));
+    Arke { installed: exe.is_some(), lens: installed(&EDITIONS[0]).is_some(), chosen: registered(CLASSES).is_some_and(same), solid: !crate::arke::shines() }
 }
 
 /// A folder, by its full path. Anything else is for `util::open`.
@@ -126,13 +130,16 @@ fn accepts(h: HWND, request: &str) -> bool {
     ask::message(h, MARK, MARK, ANSWER, |_| request.as_bytes().to_vec()).is_some_and(|r| say::accepted(&r))
 }
 
-/// Where Arke is.
+/// Where it is: ours if it is there, then the one Windows opens folders with, then the official one.
 pub fn program() -> Option<PathBuf> {
-    let installed = EDITIONS.iter().flat_map(|e| [(HKEY_CURRENT_USER, e), (HKEY_LOCAL_MACHINE, e)]).filter_map(|(root, e)| {
+    installed(&EDITIONS[0]).or_else(|| registered(CLASSES).map(PathBuf::from).filter(|p| p.is_file())).or_else(|| installed(&EDITIONS[1]))
+}
+/// Where its installer has put it.
+fn installed(e: &Edition) -> Option<PathBuf> {
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
         let dir = util::reg_text(root, &format!(r"{APPS}\{}", e.entry), "InstallLocation").filter(|p| !p.is_empty())?;
-        Some(Path::new(&dir).join(e.exe))
-    });
-    registered(CLASSES).map(PathBuf::from).into_iter().chain(installed).find(|p| p.is_file())
+        Some(Path::new(&dir).join(e.exe)).filter(|p| p.is_file())
+    })
 }
 /// The Arke Windows opens folders with, whether it is still there or not.
 fn registered(classes: &str) -> Option<String> {
