@@ -19,10 +19,10 @@ Everything of the original up to 0.6.1 is in, and on top of that, newest first:
 | A click anywhere closes what is open; the hidden bar waits a second after that | In daily use |
 | Folders on the bar, Start and notifications in one panel with the phone, things that open like a drop | In daily use |
 | Glass that is clear at the edge and bends what is behind it, live, HDR included | In daily use |
-| Lens with one click | Built and tested. Works once Lens has its first release |
+| Lens with one click | Lens has its first release. Fetching it and checking its signature was tried with that; the button on a computer without Lens was not |
 | Lens and Arke in the accent colour | Tried live and good |
 | The glass behind the windows of the official Arke | Tried live for a short time |
-| Lens, our own version of Arke, with the glass inside its windows | In daily use; on its way to be published |
+| Lens, our own version of Arke, with the glass inside its windows | In daily use, and published |
 
 ## Known, and not finished
 
@@ -44,7 +44,7 @@ Everything has it, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
 ### 2. Lens
 
-It has its page and its key. Still to come: a first release, which is what one click brings. For the official Arke there is
+It is published, updates itself, and is what one click brings. For the official Arke there is
 the glass behind its windows. Off screen it keeps up with a drag within 2 pixels in 95 of 100 frames. To see live: a real drag, minimizing, snapping, HDR, two windows.
 It was decided on 2026-12-27 to have a version of Arke of our own as well, as pure black cannot let anything through from outside: few changes on top of the
 official source, taken over anew with each release. It builds without the tools of Microsoft.

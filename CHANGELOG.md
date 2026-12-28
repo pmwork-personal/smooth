@@ -3,6 +3,38 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.2
+
+An important fix for your disk, all the other fixes of Smooth 0.6.1 by fursonek, and a file manager that goes with Smooth Glass.
+
+### Fixed
+
+- Smooth no longer keeps Windows writing to the disk while there are notifications. That could be gigabytes within minutes.
+- A hidden bar stays down when you go to the X of a notification. It comes up when you touch the edge of the screen anywhere else.
+- The taskbar of Windows should no longer flash on a second screen.
+- The first letter after Win+Space is no longer lost in Telegram, and programs that listen for Ctrl+Win, such as Wispr Flow, hear it again.
+- Ctrl+Esc opens our Start in full-screen games too, and so does Win when a program like PowerToys has swapped it with Alt.
+- Icons in the background that were missing after the start of Smooth come back.
+- After a menu of the bar closes you can go on typing in the window you were in.
+- The frame in Alt+Tab no longer slides behind the pictures of the windows.
+- The limits of Claude are right when the Claude app comes as a package of Windows. They could stay at 100%.
+- Login codes you copy are kept out of the clipboard history of Windows and are not sent to your other devices. What you copy from Google
+  Password Manager in Chrome or Edge is not kept in the clipboard list.
+- Settings, to-dos and the clipboard list are no longer lost when another program holds their file while Smooth starts.
+- The bar goes back into place after the screen was off. We could not see this one for ourselves, so tell us if it still happens.
+
+### New
+
+- Lens, our own file manager: tabs, two panes, a search over the whole computer, and windows of the same black glass. One click brings it, on
+  the welcome screen or under Settings → General → Folders. It is only installed if its signature is right.
+- Lens and Arke can take on the accent colour of Smooth. If you use Arke, it goes on opening your folders.
+
+### Better
+
+- Alt+Tab lists windows by when you used them. A video that stays on top is no longer always first.
+- During a game the numbers for the processor, the memory and the like go on on your other screens.
+- Tooltips no longer have a dark shadow.
+
 ## 2026.12.1
 
 The first version of Smooth Glass. It has everything of Smooth 0.6.0 by fursonek, and this on top.
@@ -33,6 +65,8 @@ The first version of Smooth Glass. It has everything of Smooth 0.6.0 by fursonek
 
 ## 0.6.1
 
+This version and those below are of the program this one is based on.
+
 ### Better
 
 - Alt+Tab lists windows by when you used them. A video that stays on top is no longer always first.
@@ -54,9 +88,6 @@ The first version of Smooth Glass. It has everything of Smooth 0.6.0 by fursonek
 - The bar goes back into place after the screen was off. We could not see this one for ourselves, so tell us if it still happens.
 
 ## 0.6.0
-
-This version and those below are of the program this one is based on.
-
 
 ### New
 
