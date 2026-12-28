@@ -8,7 +8,7 @@
 //! again, larger. So everything on the pill stays what it was, and does not know about any of this.
 use crate::behind::{top_left, Behind};
 use crate::gfx::Gfx;
-use crate::glass::{fade, Glass};
+use crate::glass::Glass;
 use smooth_motion::Animated;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
@@ -150,7 +150,15 @@ struct Frame {
     accent: [f32; 4],
     lane_high: f32,
     lanes: f32,
-    pad: [f32; 2],
+    seen: f32,
+    rest_seen: f32,
+    rest: [f32; 4],
+    rest_radius: [f32; 2],
+    rest_power: f32,
+    meld: f32,
+    rest_magnify: f32,
+    end: [f32; 3],
+    rims: [f32; 4],
 }
 /// How far the corners reach along each side, and the power of their curve: 2 is a circle.
 type Corners = ([f32; 2], f32);
@@ -267,6 +275,20 @@ impl Aim {
         Aim { x: (self.x - x) / k, y: (self.y - y) / k, w: self.w / k, h: self.h / k, round: self.round / k, glow: self.glow }
     }
 }
+/// How much of its bend a drop has at rest: what is in it is there to be seen. On its way it has all of it.
+const CALM: f32 = 0.25;
+/// How slowly it calms down: after so many seconds a good third of the stir is left.
+const SETTLES: f32 = 1.10;
+/// How stirred up a drop is, from 0 to 1, that goes `speed` units a second now. It is at once, and calms down slowly.
+fn stirred(was: f32, speed: f32, dt: f32) -> f32 {
+    let to = ((speed.abs() - 12.0) / 220.0).clamp(0.0, 1.0);
+    let now = to + (was - to) * (-dt / if to > was { 0.02 } else { SETTLES }).exp();
+    if to == 0.0 && now < 0.01 {
+        0.0
+    } else {
+        now
+    }
+}
 /// The drop: where it is, counted in steps, how far it is lifted, and how it is stretched by setting out and stopping. The rest is in units of the
 /// interface.
 #[derive(Clone, Copy, Default)]
@@ -279,6 +301,7 @@ struct Drop {
     glow: Spring,
     lift: Spring,
     flex: Spring,
+    stir: f32,
 }
 impl Drop {
     /// `to`: what it is to be over, or nothing. In units of the interface. Returns whether it still moves.
@@ -300,9 +323,11 @@ impl Drop {
         let up = to.is_some() as u8 as f32;
         self.lift.step(up, (0.27, 0.78), dt);
         self.flex.step(self.at.speed.abs() * STEP, (0.42, 0.9), dt);
-        there &= self.lift.rests(up) && self.flex.speed.abs() < 20.0;
+        // Coming up it is on its way as well.
+        self.stir = stirred(self.stir, self.at.speed * STEP + self.lift.speed * 40.0, dt);
+        there &= self.lift.rests(up) && self.flex.speed.abs() < 20.0 && (self.stir == 0.0 || to.is_none());
         if there {
-            (self.lift, self.flex) = (Spring { at: up, speed: 0.0 }, Spring::default());
+            (self.lift, self.flex, self.stir) = (Spring { at: up, speed: 0.0 }, Spring::default(), 0.0);
         }
         !there
     }
@@ -338,6 +363,106 @@ impl Drop {
     }
 }
 
+/// How large the resting drop is, in units.
+const ROUND: f32 = 42.0;
+/// How much of the coloured light it has along its lower edge. It takes the place of the mark under that app.
+const LIGHT: f32 = 0.8;
+/// From how far down that begins, 0 in the middle and 1 at the lower end, and how wide it is compared with the one of the Start pill.
+const RIM: (f32, f32) = (0.45, 0.4);
+/// So much there is between it and the other one beside it. They are liquid, and give way for that.
+const APART: f32 = 2.5;
+/// A second drop, round, that stays on the app in use. The other one takes it in when it comes there, and lets it out again.
+#[derive(Clone, Copy, Default)]
+struct Rest {
+    /// Where it is on its pill, counted in steps from the left end, and how far down.
+    at: Spring,
+    y: f32,
+    lift: Spring,
+    flex: Spring,
+    stir: f32,
+    seen: f32,
+}
+impl Rest {
+    /// `to`: its place on the pill, in units. Returns whether it still moves.
+    fn step(&mut self, to: Option<(f32, f32)>, dt: f32) -> bool {
+        let Some((x, y)) = to else {
+            self.seen -= dt / FADES.as_secs_f32();
+            if self.seen <= 0.0 {
+                *self = Rest::default();
+            }
+            return self.seen > 0.0;
+        };
+        if self.seen <= 0.0 {
+            // It comes up where it belongs.
+            self.at = Spring { at: x / STEP, speed: 0.0 };
+        }
+        (self.seen, self.y) = (1.0, y);
+        self.at.step(x / STEP, (0.36, 0.86), dt);
+        self.lift.step(1.0, (0.34, 0.7), dt);
+        self.flex.step(self.at.speed.abs() * STEP, (0.42, 0.9), dt);
+        self.stir = stirred(self.stir, self.at.speed * STEP + self.lift.speed * 40.0, dt);
+        !(self.at.rests(x / STEP) && self.lift.rests(1.0) && self.flex.speed.abs() < 20.0 && self.stir == 0.0)
+    }
+}
+fn ramp(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+/// What two drops do to each other, `far` units from middle to middle, the first one `wide`: how much smaller the round one is, how far it is
+/// drawn to the other, how far the edge of that gives way, and how much they flow together.
+fn pull(far: f32, wide: f32) -> (f32, f32, f32, f32) {
+    let half = wide / 2.0;
+    // Between these two they part: the next app is a little further away.
+    let (from, to) = (half + 5.0, half + 14.0);
+    let drawn = 5.0 * ramp(half * 0.5, from, far) * (1.0 - ramp(from, to, far));
+    // Beside each other neither is quite as large.
+    let close = ramp(from, to, far) * (half + ROUND / 2.0 + APART - far).max(0.0);
+    (0.34 + 0.66 * ramp(4.0, half + 2.0, far) - close * 0.35 / (ROUND / 2.0), drawn, close * 0.65, 3.0 + 17.0 * (1.0 - ramp(from, to, far)))
+}
+/// One of the drops as it is drawn.
+struct Bead {
+    r: Rect,
+    corners: Corners,
+    /// How much of it there is, and how much of that is seen.
+    there: f32,
+    seen: f32,
+    magnify: f32,
+    narrow: f32,
+    roomy: f32,
+    light: f32,
+    glow: f32,
+    rim: (f32, f32),
+    stir: f32,
+}
+impl Bead {
+    fn of(d: &Drop, r: Rect, seen: f32, k: f32) -> Bead {
+        Bead {
+            r,
+            corners: rounded(r.w, r.h, d.round.at * k),
+            there: d.lift.at.clamp(0.0, 1.0),
+            seen,
+            magnify: d.magnify(),
+            narrow: d.narrow(),
+            roomy: d.roomy(),
+            light: d.leans(),
+            glow: d.glow.at.clamp(0.0, 1.0) * d.lift.at.clamp(0.0, 1.0),
+            rim: (0.0, 1.0),
+            stir: d.stir,
+        }
+    }
+    /// The clear glass, and what is in it. The calmer, the less it bends, and the nearer to the edge.
+    fn numbers(&self, k: f32) -> (Numbers, Numbers) {
+        let (n, room) = (self.narrow, self.roomy);
+        let bend = CALM + (1.0 - CALM) * self.stir;
+        let (much, far) = (bend * n * room * room, (0.45 + 0.55 * bend) * (0.4 + 0.6 * n) * room);
+        let things = Material { refraction: THINGS.refraction * much, depth: THINGS.depth * far, ..THINGS };
+        let mut things = things.numbers(self.r, self.corners, self.there, k, self.light);
+        things[35] = self.glow;
+        let clear = Material { refraction: DROP.refraction * (0.4 + 0.6 * bend), pinch: (DROP.pinch.0 * bend, DROP.pinch.1), ..DROP };
+        (clear.numbers(self.r, self.corners, self.there, k, self.light), things)
+    }
+}
+
 /// `px`, `py`, `w`, `h` and the radius of a pill as in `Glass`, on their way, its anchor, how much it has swollen, and its lane.
 type Moves = ([Animated; 5], (f32, f32), Animated, usize);
 /// What the thread is told.
@@ -348,6 +473,8 @@ struct Wish {
     panes: Vec<(u64, Moves)>,
     /// What the drop is to be over.
     drop: Option<Aim>,
+    /// The pill with the app in use, and where on that this is, in pixels from its left upper corner.
+    rest: Option<(Moves, (f32, f32))>,
     /// The same on a panel, which has a drop of its own: the number of that, and what it is to be over.
     within: Option<(u64, Aim)>,
     /// What it was over has become a panel, so it is to be gone soon.
@@ -427,6 +554,8 @@ pub struct Liquid {
     glass: ICompositionSurface,
     /// The upper one.
     drop: SpriteVisual,
+    /// Where the round drop rests: on which pill, and where on that.
+    rest: Option<(ContainerVisual, (f32, f32))>,
     /// What is on all pills, side by side as it is on the screen.
     things: ContainerVisual,
     /// The live pictures, with their brushes.
@@ -549,7 +678,7 @@ impl Liquid {
             let items = [(&sources[0].0, DirectXPixelFormat::R16G16B16A16Float), (&sources[1].0, DirectXPixelFormat::B8G8R8A8UIntNormalized)];
             let items: Vec<_> = items.into_iter().map(|(v, f)| Ok((GraphicsCaptureItem::CreateFromVisual(v)?, f))).collect::<Result<_>>()?;
             let wake = CreateEventW(None, false, true, None)?;
-            let wish = Arc::new(Mutex::new(Wish { pills: vec![], panes: vec![], drop: None, within: None, gone: false, accent: [1.0; 4], light: false, rests: false, quit: false }));
+            let wish = Arc::new(Mutex::new(Wish { pills: vec![], panes: vec![], drop: None, rest: None, within: None, gone: false, accent: [1.0; 4], light: false, rests: false, quit: false }));
             let alive = Arc::new(AtomicBool::new(true));
             let fresh = Arc::new(Mutex::new(vec![]));
             let hand = Hand((dev.clone(), dc, vec![lower, upper], items, wake));
@@ -581,6 +710,7 @@ impl Liquid {
                 window: size,
                 glass,
                 drop,
+                rest: None,
                 things,
                 sources,
                 hidden,
@@ -633,8 +763,21 @@ impl Liquid {
             }
         }
         let moves = all.iter().filter(|p| p.2).map(|(g, ..)| (g.moves(), lane(&self.pills, Some(g)).unwrap_or(0))).map(|((shape, anchor, swell), lane)| (shape, anchor, swell, lane)).collect();
-        self.tell(|w| w.pills = moves);
+        let rest = self.rest.as_ref().and_then(|(root, at)| Some((Self::carries(all.iter().map(|p| p.0).find(|g| g.root == *root)?), *at)));
+        self.tell(|w| (w.pills, w.rest) = (moves, rest));
         Ok(())
+    }
+    fn carries(g: &Glass) -> Moves {
+        let (shape, anchor, swell) = g.moves();
+        (shape, anchor, swell, 0)
+    }
+    /// The app in use is there on this pill, in pixels from its left upper corner.
+    pub fn rest_on(&mut self, to: Option<(&Glass, (f32, f32))>) {
+        let now = to.map(|(g, at)| (g.root.clone(), at));
+        if self.rest != now {
+            self.rest = now;
+            self.tell(|w| w.rest = to.map(|(g, at)| (Self::carries(g), at)));
+        }
     }
     /// Whether there is any panel.
     pub fn has_panes(&self) -> bool {
@@ -812,9 +955,6 @@ impl Liquid {
         if self.wish.lock().is_ok_and(|w| w.drop == to) {
             return;
         }
-        if to.is_some() {
-            let _ = fade(&self.drop, None, 1.0, Duration::ZERO, Duration::ZERO);
-        }
         self.tell(|w| (w.drop, w.gone) = (to, w.gone && to.is_none()));
     }
     /// What the drop of a panel is to be over, if that has one.
@@ -829,7 +969,6 @@ impl Liquid {
         if self.wish.lock().is_ok_and(|w| w.drop.is_none() && w.gone) {
             return;
         }
-        let _ = fade(&self.drop, None, 0.0, FADES, Duration::ZERO);
         self.tell(|w| (w.drop, w.gone) = (None, true));
     }
     /// The colour of its light, and whether the glass is white.
@@ -930,8 +1069,9 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
     let lives: Vec<Live> = items.iter().map(|(i, f)| Live::new(&d.dev, i, *f)).collect::<Result<_>>()?;
     let mut panes: Vec<Board> = vec![];
     let mut drop = Drop::default();
+    let mut rest = Rest::default();
     let mut over: Option<(Aim, Instant)> = None;
-    let (mut moves, mut last, mut was) = (true, Instant::now(), vec![]);
+    let (mut moves, mut last, mut was, mut rode) = (true, Instant::now(), vec![], (0.0, 0.0));
     loop {
         // With something under way, every picture of the screen counts. Otherwise there is nothing to do until there is news.
         let events: Vec<HANDLE> = [wake, lives[0].event, lives[1].event]
@@ -953,8 +1093,8 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         }
         if wish.rests {
             lives.iter().for_each(Live::skip);
-            d.drop(&d.upper, Some(&d.scene_view), &d.behind, d.frame, Rect::default(), &Drop::default(), 0.0)?;
-            (drop, moves) = (Drop::default(), false);
+            d.drop(&d.upper, Some(&d.scene_view), &d.behind, d.frame, &[])?;
+            (drop, rest, moves) = (Drop::default(), Rest::default(), false);
             d.changed = true;
             continue;
         }
@@ -991,6 +1131,10 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
             (rect(px - w * anchor.0, py - h * anchor.1 - top, w, h).inset(-by, -by), *lane)
         };
         let pills: Vec<(Rect, usize)> = wish.pills.iter().map(place).collect();
+        let rides = wish.rest.as_ref().map(|(m, at)| {
+            let r = place(m).0;
+            ((r.x, r.y), (at.0 / k, at.1 / k))
+        });
         let sails = wish.pills.iter().chain(wish.panes.iter().map(|p| &p.1)).any(|p| p.0.iter().any(|a| !a.settled(then)) || !p.2.settled(when(&p.2)));
         let mut within = false;
         for p in &mut panes {
@@ -1030,18 +1174,78 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         }
         let aim = hold(&mut over, wish.drop, now);
         let waits = aim.is_some() && wish.drop.is_none();
-        let glides = drop.step(aim.map(|a| a.seen(0.0, d.top, k)), dt) | waits;
+        let glides = drop.step(aim.map(|a| a.seen(0.0, d.top, k)), dt) | waits | rest.step(rides.map(|r| r.1), dt);
+        // It goes along with its pill, so only its way on that is on a spring.
+        let from = rides.map_or(rode, |r| r.0);
+        rode = from;
+        let gone = match over {
+            Some((_, at)) if wish.drop.is_none() && wish.gone => 1.0 - now.duration_since(at).as_secs_f32() / FADES.as_secs_f32(),
+            _ => 1.0,
+        };
         let fresh = behind | std::mem::take(&mut d.stale) | (was != pills);
         let things = things | std::mem::take(&mut d.changed);
         if fresh {
             d.pills(&pills)?;
         }
         if fresh || things || glides || moves {
-            d.drop(&d.upper, Some(&d.scene_view), &d.behind, d.frame, drop.place(k), &drop, drop.leans())?;
+            let (beads, meld) = beads(&drop, gone.clamp(0.0, 1.0), &rest, from, k);
+            d.drop(&d.upper, Some(&d.scene_view), &d.behind, Frame { meld, ..d.frame }, &beads)?;
         }
         was = pills;
         moves = sails || glides || within;
     }
+}
+/// The drops there are now, and how much they flow together. `from`: the left upper corner of the pill with the app in use.
+fn beads(drop: &Drop, seen: f32, rest: &Rest, from: (f32, f32), k: f32) -> (Vec<Bead>, f32) {
+    let mut all = vec![];
+    let mut r = drop.place(k);
+    let there = drop.lift.at > 0.01 && seen > 0.0;
+    let mut meld = 0.0;
+    let mut second = None;
+    let mut stir = rest.stir;
+    if rest.seen > 0.0 {
+        let (x, y) = (from.0 / k + rest.at.at * STEP, from.1 / k + rest.y);
+        let up = rest.lift.at.clamp(0.0, 1.15);
+        let (mut size, mut mid) = (0.5 + 0.5 * up, x);
+        let (cx, wide) = (r.cx() / k, r.w / k);
+        if there && (r.cy() / k - y).abs() < 20.0 {
+            let far = (cx - x).abs();
+            let (less, drawn, yields, k2) = pull(far, wide);
+            let on = drop.lift.at.clamp(0.0, 1.0) * seen;
+            let to = (cx - x).signum();
+            size *= 1.0 + (less - 1.0) * on;
+            mid += drawn * to * on;
+            // The edge towards it gives way, and the other one half as much, or what is in it would stand to one side.
+            let by = yields * on * k;
+            r = rect(r.x + if to > 0.0 { by } else { by / 2.0 }, r.y, r.w - by * 1.5, r.h);
+            meld = k2 * k;
+            // While they flow together both are stirred up.
+            stir = stir.max(drop.stir * on * (1.0 - ramp(wide, wide + 20.0, far)));
+        } else if there {
+            meld = 3.0 * k;
+        }
+        let stretch = 0.16 * (rest.flex.speed / 2300.0).tanh();
+        let (w, h) = (ROUND * size * (1.0 + stretch), ROUND * size / (1.0 + stretch));
+        let q = rect((mid - w / 2.0) * k, (y - h / 2.0) * k, w * k, h * k);
+        second = Some(Bead {
+            r: q,
+            corners: ([q.w / 2.0, q.h / 2.0], 2.0),
+            there: up.min(1.0),
+            seen: rest.seen.clamp(0.0, 1.0),
+            magnify: 1.0,
+            narrow: 1.0,
+            roomy: 0.62,
+            light: 0.0,
+            glow: LIGHT * up.min(1.0),
+            rim: RIM,
+            stir,
+        });
+    }
+    if there {
+        all.push(Bead::of(drop, r, seen, k));
+    }
+    all.extend(second);
+    (all, meld)
 }
 /// What the drop is to be over now. Between two things it does not let go at once.
 fn hold(over: &mut Option<(Aim, Instant)>, want: Option<Aim>, now: Instant) -> Option<Aim> {
@@ -1210,7 +1414,7 @@ struct Drawer {
     changed: bool,
     behind: Pyramid,
     upper: Upper,
-    buffers: [ID3D11Buffer; 2],
+    buffers: [ID3D11Buffer; 3],
     over: ID3D11BlendState,
     shaders: Shaders,
     /// The glass is white.
@@ -1264,7 +1468,20 @@ impl Drawer {
             cut: pixel(s!("cut"))?,
         };
         let scene = texture(&dev, (w, h), DXGI_FORMAT_R16G16B16A16_FLOAT, 1, false)?;
-        let frame = Frame { size: [w as f32, h as f32], ppp: scale, white: white.max(0.1), light: [-0.447, -0.894], magnify: 1.0, lane_high: h as f32, lanes: LANES as f32, ..Default::default() };
+        let frame = Frame {
+            size: [w as f32, h as f32],
+            ppp: scale,
+            white: white.max(0.1),
+            light: [-0.447, -0.894],
+            magnify: 1.0,
+            lane_high: h as f32,
+            lanes: LANES as f32,
+            seen: 1.0,
+            rest_seen: 1.0,
+            rest_magnify: 1.0,
+            rims: [0.0, 1.0, 0.0, 1.0],
+            ..Default::default()
+        };
         let mut over = None;
         unsafe {
             // Nothing of this ever changes, as nobody else draws here.
@@ -1306,8 +1523,8 @@ impl Drawer {
             };
             dev.CreateBlendState(&D3D11_BLEND_DESC { RenderTarget: [one; 8], ..Default::default() }, Some(&mut over))?;
         }
-        let buffers = [buffer(size_of::<Frame>())?, buffer(size_of::<Numbers>())?];
-        unsafe { dc.PSSetConstantBuffers(0, Some(&[Some(buffers[0].clone()), Some(buffers[1].clone())])) };
+        let buffers = [buffer(size_of::<Frame>())?, buffer(size_of::<Numbers>())?, buffer(size_of::<Numbers>())?];
+        unsafe { dc.PSSetConstantBuffers(0, Some(&buffers.clone().map(Some))) };
         Ok(Drawer {
             scene_view: view(&dev, &scene, None)?,
             behind: pyramid(&dev, (w, h), LEVELS)?,
@@ -1470,54 +1687,77 @@ impl Drawer {
         let Some(u) = &p.upper else { return Ok(()) };
         let size = std::mem::replace(&mut self.size, (p.at.w, p.at.h));
         let frame = Frame { size: [p.at.w, p.at.h], lane_high: p.at.h, lanes: 1.0, ..self.frame };
-        let done = self.drop(u, None, &p.behind, frame, u.drop.place(self.scale), &u.drop, u.drop.leans());
+        let one = (u.drop.lift.at > 0.01).then(|| Bead::of(&u.drop, u.drop.place(self.scale), 1.0, self.scale));
+        let done = self.drop(u, None, &p.behind, frame, one.as_slice());
         self.size = size;
         done
     }
-    /// The drop as it is now, at `r`. `scene`: what is behind the glass, unless it is in `behind` already.
-    #[allow(clippy::too_many_arguments)]
-    fn drop(&self, u: &Upper, scene: Option<&ID3D11ShaderResourceView>, behind: &Pyramid, mut frame: Frame, r: Rect, now: &Drop, light: f32) -> Result<()> {
-        let lift = now.lift.at;
-        let there = lift > 0.01;
-        if !there && !u.dropped.replace(there) {
+    /// The drops as they are now, two at most. `scene`: what is behind the glass, unless it is in `behind` already.
+    fn drop(&self, u: &Upper, scene: Option<&ID3D11ShaderResourceView>, behind: &Pyramid, mut frame: Frame, all: &[Bead]) -> Result<()> {
+        if !u.dropped.replace(!all.is_empty()) && all.is_empty() {
             return Ok(());
         }
-        u.dropped.set(there);
-        let corners @ (radius, power) = rounded(r.w, r.h, now.round.at * self.scale);
-        if there {
-            let magnify = now.magnify();
-            (frame.drop, frame.drop_radius, frame.drop_power, frame.magnify) = ([r.cx(), r.cy(), r.w / 2.0, r.h / 2.0], radius, power, magnify);
-            self.put(0, &frame);
-            let (part, s) = (self.part(r, 28.0), &self.shaders);
-            let there = lift.min(1.0);
-            // On its way it is between the pills, where nobody else has looked.
-            if let Some(scene) = scene {
-                self.draw(&s.scene, [Some(scene), None, None], &behind.levels[0].1, 0, part, false);
+        let k = self.scale;
+        // Far from each other each has a part of the sheet of its own.
+        let parts = |by: f32| -> Vec<Part> {
+            let mut p: Vec<Part> = all.iter().map(|b| self.part(b.r, by)).collect();
+            if let [a, b] = p[..] {
+                if a.0 <= b.2 && b.0 <= a.2 {
+                    p = vec![(a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))];
+                }
             }
-            self.draw(&s.below, [Some(&behind.levels[0].0), Some(&u.glass_view.0), Some(&u.things_view)], &u.below.levels[0].1, 0, part, false);
-            self.blur(&u.below, part, 4);
-            self.put(1, &self.lit(DROP.numbers(r, corners, there, self.scale, light)));
-            let inside = &u.inside.levels[0].1;
-            self.draw(&s.copy, [Some(&u.below.levels[0].0), None, None], inside, 0, part, false);
-            self.draw(&s.glass, [Some(&u.below.all), None, None], inside, 0, part, true);
-            self.draw(&s.larger, [None, None, Some(&u.things_view)], inside, 0, part, true);
-            self.blur(&u.inside, part, 4);
+            p
+        };
+        let numbers: Vec<_> = all.iter().map(|b| b.numbers(k)).collect();
+        let put = |things: bool| {
+            for (n, at) in numbers.iter().zip([1, 2]) {
+                self.put(at, &self.lit(if things { n.1 } else { n.0 }));
+            }
+        };
+        if let Some(a) = all.first() {
+            let sides = |r: Rect| [r.cx(), r.cy(), r.w / 2.0, r.h / 2.0];
+            (frame.drop, (frame.drop_radius, frame.drop_power), frame.magnify) = (sides(a.r), a.corners, a.magnify);
+            if let Some(b) = all.get(1) {
+                (frame.rest, (frame.rest_radius, frame.rest_power), frame.rest_magnify) = (sides(b.r), b.corners, b.magnify);
+            } else {
+                frame.meld = 0.0;
+            }
+            let second = all.get(1).map_or((0.0, 1.0), |b| b.rim);
+            frame.rims = [a.rim.0, a.rim.1, second.0, second.1];
+            (frame.seen, frame.rest_seen) = (1.0, 1.0);
+            self.put(0, &frame);
+            put(false);
+            let s = &self.shaders;
+            for part in parts(28.0) {
+                // On its way it is between the pills, where nobody else has looked.
+                if let Some(scene) = scene {
+                    self.draw(&s.scene, [Some(scene), None, None], &behind.levels[0].1, 0, part, false);
+                }
+                self.draw(&s.below, [Some(&behind.levels[0].0), Some(&u.glass_view.0), Some(&u.things_view)], &u.below.levels[0].1, 0, part, false);
+                self.blur(&u.below, part, 4);
+                let inside = &u.inside.levels[0].1;
+                self.draw(&s.copy, [Some(&u.below.levels[0].0), None, None], inside, 0, part, false);
+                self.draw(&s.glass, [Some(&u.below.all), None, None], inside, 0, part, true);
+                self.draw(&s.larger, [None, None, Some(&u.things_view)], inside, 0, part, true);
+                self.blur(&u.inside, part, 4);
+            }
+            (frame.seen, frame.rest_seen) = (a.seen, all.get(1).map_or(1.0, |b| b.seen));
         }
         self.show_on(&u.chain, |back| unsafe {
             let mut v = None;
             self.dev.CreateRenderTargetView(back, None, Some(&mut v))?;
             let Some(v) = v else { return Err(E_FAIL.into()) };
             self.dc.ClearRenderTargetView(&v, &[0.0; 4]);
-            if there {
-                let (part, s) = (self.part(r, 12.0), &self.shaders);
-                self.draw(&s.glass, [Some(&u.below.all), None, None], &v, 0, part, true);
-                self.draw(&s.cut, [Some(&u.inside.levels[0].0), None, None], &v, 0, part, true);
-                let (n, room) = (now.narrow(), now.roomy());
-                let things = Material { refraction: THINGS.refraction * n * room * room, depth: THINGS.depth * (0.4 + 0.6 * n) * room, ..THINGS };
-                let mut numbers = self.lit(things.numbers(r, corners, lift.min(1.0), self.scale, light));
-                numbers[35] = now.glow.at.clamp(0.0, 1.0) * lift.clamp(0.0, 1.0);
-                self.put(1, &numbers);
-                self.draw(&s.glass, [Some(&u.inside.all), None, None], &v, 0, part, true);
+            if !all.is_empty() {
+                self.put(0, &frame);
+                let s = &self.shaders;
+                for part in parts(12.0) {
+                    put(false);
+                    self.draw(&s.glass, [Some(&u.below.all), None, None], &v, 0, part, true);
+                    self.draw(&s.cut, [Some(&u.inside.levels[0].0), None, None], &v, 0, part, true);
+                    put(true);
+                    self.draw(&s.glass, [Some(&u.inside.all), None, None], &v, 0, part, true);
+                }
             }
             Ok(())
         })
@@ -1534,13 +1774,14 @@ mod tests {
         let on = |n: f32| Some(Aim { x: n * STEP, y: 30.0, w: SMALL, h: SMALL, round: 17.0, glow: 0.0 });
         let go = |d: &mut Drop, to: Option<Aim>, frames: usize| (0..frames).map(|_| (d.step(to, dt), d.at.at, d.size())).collect::<Vec<_>>();
         // It comes up where it is wanted, without travelling.
-        let up = go(&mut d, on(7.0), 200);
-        assert!(up.iter().all(|s| (s.1 - 7.0).abs() < 1e-4) && !up[199].0);
+        // Its bend needs longer to calm down than the way does.
+        let up = go(&mut d, on(7.0), 1400);
+        assert!(up.iter().all(|s| (s.1 - 7.0).abs() < 1e-4) && !up[1399].0);
         assert!(up[0].2 .0 < SMALL - 10.0 && (d.size().0 - SMALL).abs() < 0.1 && (d.size().1 - SMALL).abs() < 0.1);
         // To the next: always on its way there, hardly past it, and stretched at first.
-        let to = go(&mut d, on(8.0), 250);
+        let to = go(&mut d, on(8.0), 1400);
         assert!(to.windows(2).all(|s| s[1].1 >= s[0].1 - 0.002) && to.iter().all(|s| s.1 < 1.02 * 8.0));
-        assert!(to.iter().any(|s| s.2 .0 > SMALL + 1.0) && !to[249].0);
+        assert!(to.iter().any(|s| s.2 .0 > SMALL + 1.0) && !to[1399].0 && (to[249].1 - 8.0).abs() < 1e-3);
         // Told the same again and again, it does not start over.
         let mut e = d;
         let one = go(&mut d, on(9.0), 60).last().unwrap().1;
@@ -1557,6 +1798,66 @@ mod tests {
         // Gone with the pointer.
         go(&mut d, None, 250);
         assert_eq!(d.lift.at, 0.0);
+    }
+    #[test]
+    fn the_two_drops_flow_together_and_part_again() {
+        let wide = SMALL;
+        // Far from each other neither knows of the other.
+        assert_eq!(pull(200.0, wide), (1.0, 0.0, 0.0, 3.0));
+        // Over the app in use there is only the first one: the other is small, in the middle of it.
+        let (less, _, yields, _) = pull(0.0, wide);
+        assert!(less * ROUND < wide / 2.0 && yields == 0.0);
+        // Over the one next to it there is a gap between them, too wide to flow over.
+        let next = 45.0;
+        let (less, drawn, yields, meld) = pull(next, wide);
+        let gap = next - drawn - less * ROUND / 2.0 - (wide / 2.0 - yields);
+        assert!((gap - APART).abs() < 0.2 && meld / 4.0 < gap / 2.0, "{gap} {meld}");
+        // On the way there is a neck.
+        let (less, drawn, yields, meld) = pull(33.0, wide);
+        assert!(33.0 - drawn - less * ROUND / 2.0 - (wide / 2.0 - yields) < 0.0 && meld > 15.0);
+        // And nothing jumps.
+        let all: Vec<_> = (0..900).map(|n| pull(n as f32 / 10.0, wide)).collect();
+        assert!(all.windows(2).all(|p| (p[0].0 - p[1].0).abs() * ROUND < 0.4 && (p[0].1 - p[1].1).abs() < 0.3 && (p[0].2 - p[1].2).abs() < 0.3));
+    }
+    #[test]
+    fn the_round_drop_stays_on_its_app() {
+        let (mut r, dt) = (Rest::default(), 1.0 / 165.0);
+        assert!(!r.step(None, dt));
+        // It comes up in its place, and glides to the next app.
+        let up: Vec<_> = (0..1400).map(|_| (r.step(Some((90.0, 23.0)), dt), r.at.at * STEP)).collect();
+        assert!(up.iter().all(|u| (u.1 - 90.0).abs() < 0.01) && !up[1399].0 && (r.lift.at - 1.0).abs() < 0.01);
+        r.step(Some((225.0, 23.0)), dt);
+        assert!(r.at.at * STEP < 120.0);
+        assert!(!(0..1400).map(|_| r.step(Some((225.0, 23.0)), dt)).last().unwrap() && (r.at.at * STEP - 225.0).abs() < 0.1);
+        // Gone at once with its pill.
+        for _ in 0..12 {
+            r.step(None, dt);
+        }
+        assert_eq!(r.seen, 0.0);
+    }
+    #[test]
+    fn it_bends_much_on_its_way_and_little_at_rest() {
+        let (mut d, dt) = (Drop::default(), 1.0 / 165.0);
+        let on = |n: f32| Some(Aim { x: n * STEP, y: 30.0, w: SMALL, h: SMALL, round: 17.0, glow: 0.0 });
+        (0..1400).for_each(|_| {
+            d.step(on(7.0), dt);
+        });
+        let bends = |d: &Drop| Bead::of(d, d.place(1.0), 1.0, 1.0).numbers(1.0).1[8];
+        let calm = bends(&d);
+        assert_eq!(d.stir, 0.0);
+        let way: Vec<f32> = (0..1400)
+            .map(|_| {
+                d.step(on(8.0), dt);
+                bends(&d)
+            })
+            .collect();
+        // Within a few pictures all of it is there, and it goes without a jump.
+        assert!(way[..12].iter().any(|b| *b > 3.5 * calm), "{:?}", &way[..12]);
+        assert!((way[1399] - calm).abs() < 1e-3 && way[60..].windows(2).all(|b| b[1] <= b[0] + 1e-3 && b[0] - b[1] < 0.8));
+        // It stands after about a third of a second. Of the bend there is much left then, and it takes its time.
+        let left = |n: usize| (way[n] - calm) / (way.iter().fold(0.0f32, |a, b| a.max(*b)) - calm);
+        println!("left after 0.3, 0.5, 0.8, 1.2, 2, 3 and 4 s: {:?}", [50, 83, 132, 198, 330, 495, 660].map(left));
+        assert!(left(50) > 0.6 && left(132) > 0.25 && left(990) < 0.02);
     }
     #[test]
     fn the_shader_is_sound() {

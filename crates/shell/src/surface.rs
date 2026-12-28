@@ -454,6 +454,10 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.out;
         })?;
+        // The drop that rests on the app in use says so already.
+        if let (true, Some(r)) = (self.still, out.in_use) {
+            out.sprites.retain(|s| !matches!(s.draw, Drawn::Dot(_)) || (s.r.cx() - r.cx()).abs() > 1.0);
+        }
         self.lacks = cx.st.lacking.take();
         let was = std::mem::replace(&mut self.out, out);
         let (folds, slides) = match (turns, self.out.fold, before) {

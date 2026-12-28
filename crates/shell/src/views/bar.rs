@@ -643,6 +643,9 @@ fn dot(ui: &mut Ui, r: Rect, id: &str, tasks: &[Task]) {
         return;
     }
     let on = tasks.iter().any(|t| t.windows.contains(&st.active));
+    if on {
+        ui.out.in_use = Some(r);
+    }
     let w = if on {
         16.0
     } else if n > 1 {

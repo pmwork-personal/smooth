@@ -213,6 +213,8 @@ pub struct Overlay {
     before: Side,
     /// Until when islands are on their way over the edge, or back, while another one stays.
     sinks: Option<Instant>,
+    /// Until when the apps are on their way back onto the screen.
+    lands: Option<Instant>,
     /// How often it could not be made. Then the glass stays as it is.
     unmade: u32,
     /// When a panel that opens or closes has come to rest.
@@ -301,6 +303,7 @@ impl Overlay {
             shrinks: false,
             before: Side::Here,
             sinks: None,
+            lands: None,
             unmade: 0,
             rests_at: None,
             wall: None,
@@ -820,7 +823,7 @@ impl Overlay {
     }
     /// The drop goes to what is under the pointer. A pill that it goes around swells to its size.
     fn drip(&mut self) {
-        let Some(l) = &self.liquid else { return };
+        let Some(l) = &mut self.liquid else { return };
         let k = self.scale;
         let mut news = false;
         let now = Instant::now();
@@ -858,6 +861,13 @@ impl Overlay {
             l.drop_to(aim);
             self.on = on;
         }
+        // Another one rests on the app in use, while its pill is where it belongs.
+        let still = self.sinks.is_none() && self.lands.is_none();
+        let used = self.bar.iter().filter(|(i, s)| still && *i == Island::Apps && self.side.shows(*i) && low(&s.what)).find_map(|(_, s)| {
+            let r = s.page.out.in_use?;
+            Some((&s.glass, (r.cx() * k, s.rect.h / 2.0 * k)))
+        });
+        l.rest_on(used);
         // Panels have one of their own, and so does the folder that lies on Start.
         let panels = self.bar.iter().map(|b| &b.1).filter(|s| !low(&s.what)).chain(self.pop.iter()).chain(self.fold.iter());
         let within = panels.filter_map(|s| s.page.aimed().map(|(r, q)| (s, r.offset(s.rect.x, s.rect.y), q))).last();
@@ -1301,6 +1311,8 @@ impl Overlay {
         } else if was == Side::Gone {
             self.wake();
         }
+        // About as long as they take to come up.
+        self.lands = (side.shows(Island::Apps) && !was.shows(Island::Apps)).then(|| Instant::now() + Duration::from_millis(300));
         // From out of sight nobody sinks.
         self.sinks = (was != Side::Gone && side != Side::Gone).then(|| Instant::now() + time + Duration::from_millis(60));
         self.flow();
@@ -1476,8 +1488,13 @@ impl Overlay {
         soon(self.rests_at);
         soon(self.hide_at);
         soon(self.sinks);
+        soon(self.lands);
         if self.liquid.as_ref().is_some_and(|l| l.has_panes()) {
             self.pane();
+        }
+        if self.lands.is_some_and(|t| now >= t) {
+            self.lands = None;
+            self.drip();
         }
         if self.sinks.is_some_and(|t| now >= t) {
             self.sinks = None;

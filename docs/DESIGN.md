@@ -116,6 +116,9 @@ library itself draws whole windows with an engine of its own.
   that of their contents. `Page::aimed` says what it is over: the place that would light up, in a list only as far as that can be seen. Menus and the settings light up as before.
   On small buttons its rim is thinner and bends less (`Drop::roomy`), or that would be all there is of the icon.
 - **What lies on the glass** (tiles, fields, sliders, switches) is painted by `slab` in `shell/ui.rs`: an edge with light on it, and hardly any body.
+- **Two drops** are one shape in the shader (`both` in `liquid.hlsl`): a smooth minimum of their distances. How they pull at each other and give way is a function
+  of nothing but how far apart they are (`pull` in `liquid.rs`), so it is the same on the way there and back. The round one counts from the end of its pill, and goes
+  along with that. While pills are on their way over the edge or back, it is gone.
 - **Pills that are away** keep their place on the bar in all of this, and one that comes out alone goes to the middle, right onto it. So the drop never sees them, and their
   glass is no longer drawn once they are over the edge (`Overlay::flow`, `sinks`). While some are on their way, the drop lets go.
 - **From pill to panel** one glass passes into the other between two heights (`PANEL`). Only the compositor decides how much of each is seen. The thread's clock

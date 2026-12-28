@@ -17,6 +17,15 @@ cbuffer Frame : register(b0) {
     float4 accent;      // the colour of the light along the lower part of the edge
     float lane_high;    // the pills are on several strips below each other, each this high
     float lanes;
+    float seen;         // how much of the drop is seen, and of the second one
+    float rest_seen;
+    float4 rest;        // that one, on the app in use: centre and half size
+    float2 rest_radius;
+    float rest_power;
+    float meld;         // so far apart, in pixels, the two still pull at each other; 0 if there is only one
+    float rest_magnify;
+    float3 end;
+    float4 rims;        // the light along their edges, of the first and of the second: from how far down, 0 the middle and 1 the end, and how wide
 };
 cbuffer Glass : register(b1) {
     float2 centre; float2 halves;
@@ -31,6 +40,8 @@ cbuffer Glass : register(b1) {
     float lane;                      // where on the sheet it is drawn, further down
     float glow;                      // how much light there is along its lower edge
 };
+// The same as `Glass` for the second drop.
+cbuffer Rest : register(b2) { float4 other[9]; };
 Texture2D<float4> backdrop : register(t0);
 Texture2D<float4> second : register(t1);
 Texture2D<float4> icons : register(t2);
@@ -65,7 +76,31 @@ float3 sd(float2 p, float2 h, float2 r_in, float n) {
     return e.x > e.y ? float3(e.x, s.x, 0) : float3(e.y, 0, s.y);
 }
 float edge_aa(float d) { return smoothstep(0.72, -0.72, d); }
-float in_drop(float2 p) { return edge_aa(sd(p - drop.xy, drop.zw, drop_radius, drop_power).x); }
+// Two drops as one: they flow together where they are near each other. Last is how much of it is the first one.
+float4 both(float3 a, float3 b) {
+    float h = saturate(0.5 + 0.5 * (b.x - a.x) / meld);
+    float2 n = lerp(b.yz, a.yz, h);
+    return float4(lerp(b.x, a.x, h) - meld * h * (1 - h), n / max(length(n), 1e-4), h);
+}
+float4 drops(float2 p) {
+    float3 a = sd(p - drop.xy, drop.zw, drop_radius, drop_power);
+    return meld > 0 ? both(a, sd(p - rest.xy, rest.zw, rest_radius, rest_power)) : float4(a, 1);
+}
+// The piece of glass that is drawn.
+float4 shape(float2 p) {
+    float3 a = sd(p - centre, halves, radius, power);
+    return meld > 0 ? both(a, sd(p - rest.xy, rest.zw, rest_radius, rest_power)) : float4(a, 1);
+}
+float in_drop(float2 p) { return edge_aa(drops(p).x); }
+// What of a glass is not the same for the two drops: how much and how far in it bends, how thick it is, and its shadow.
+static float Inner, Inwards, Pinch, Thick, Shade;
+void made_of(float h) {
+    Inner = inner_amount; Inwards = inner_height; Pinch = pinch; Thick = opacity; Shade = shadow;
+    if (meld > 0) {
+        Inner = lerp(other[2].x, Inner, h); Inwards = lerp(other[2].y, Inwards, h);
+        Pinch = lerp(other[4].x, Pinch, h); Thick = lerp(other[3].w, Thick, h); Shade = lerp(other[7].y, Shade, h);
+    }
+}
 
 // The live picture is linear, and may be brighter than white. What is brighter keeps its colour.
 float4 scene(V i) : SV_Target {
@@ -95,11 +130,11 @@ float4 half_size(V i) : SV_Target {
 float bevel(float t) { float u = 1 - saturate(t); return 1 - sqrt(max(1 - u * u, 0)); }
 // How far a ray is moved along the normal, `depth` pixels in from the edge.
 float bend(float depth, float side) {
-    float d = outer_amount * bevel(depth / max(outer_height, 0.5)) - inner_amount * lerp(1, side, sideways) * bevel(depth / max(inner_height, 0.5));
-    if (pinch > 0) {
+    float d = outer_amount * bevel(depth / max(outer_height, 0.5)) - Inner * lerp(1, side, sideways) * bevel(depth / max(Inwards, 0.5));
+    if (Pinch > 0) {
         float t = saturate(depth / max(pinch_width, 1));
         float h = sin(3.14159265 * t);
-        d += pinch * lerp(1, 1 - side, sideways) * h * (t < 0.5 ? 1 : h);
+        d += Pinch * lerp(1, 1 - side, sideways) * h * (t < 0.5 ? 1 : h);
     }
     return d;
 }
@@ -138,33 +173,37 @@ float tone(float l) {
 }
 
 // How strong the coloured light is at this height: nothing in the upper half, and then more and more, as in `glass::rim`.
-float lower(float2 p) {
-    float y = (p.y - centre.y + halves.y) / max(2 * halves.y, 1);
-    return glow * pow(saturate((y - 0.5) / 0.5), 1.3);
+float low_down(float y, float2 at, float from) { return pow(saturate(((y - at.x) / max(at.y, 1) - from) / (1 - from)), 1.3); }
+float lower(float2 p, float h) {
+    float l = glow * low_down(p.y, float2(centre.y, halves.y), rims.x);
+    return meld > 0 ? lerp(other[8].w * low_down(p.y, float2(rest.y, rest.w), rims.z), l, h) : l;
 }
 // The glass, premultiplied.
 float4 shade(float2 p) {
-    float3 f = sd(p - centre, halves, radius, power);
+    float4 f = shape(p);
     float d = f.x;
     float2 n = f.yz;
+    made_of(f.w);
+    float lit = lower(p, f.w);
+    float haze = 2.6 * ppp * (meld > 0 ? lerp(rims.w, rims.y, f.w) : rims.y);
     float cov = edge_aa(d);
     float4 under = 0;
-    if (cov < 1 && shadow > 0.001) {
-        float ds = sd(p - float2(0, shadow_y) - centre, halves, radius, power).x;
-        under = float4(0, 0, 0, saturate(shadow / (1 + exp(ds / (shadow_radius * 0.38)))));
+    if (cov < 1 && Shade > 0.001) {
+        float ds = shape(p - float2(0, shadow_y)).x;
+        under = float4(0, 0, 0, saturate(Shade / (1 + exp(ds / (shadow_radius * 0.38)))));
     }
     // A thin dark line just outside, strongest at the left and right.
     if (cov < 1 && dark_edge > 0) {
         float l = exp(-pow(max(d, 0) / max(0.55 * ppp, 1), 2.6));
         float sides = lerp(0.35 * (1 - darkness), 1, n.x * n.x);
-        float amount = dark_edge * lerp(0.50, 0.19, darkness) * sides * l * opacity;
+        float amount = dark_edge * lerp(0.50, 0.19, darkness) * sides * l * Thick;
         if (amount > 0.002) {
             float k = min(amount / max(luma(behind(p - n * (max(d, 0) + 2 * ppp), 2)), 0.02), 0.95);
             under = float4(under.rgb * (1 - k), 1 - (1 - under.a) * (1 - k));
         }
     }
-    if (cov < 1 && glow > 0.001) {
-        float l = 0.42 * lower(p) * exp(-0.5 * pow(max(d, 0) / (2.6 * ppp), 2));
+    if (cov < 1 && lit > 0.001) {
+        float l = 0.42 * lit * exp(-0.5 * pow(max(d, 0) / haze, 2));
         under = float4(accent.rgb * l, l) + under * (1 - l);
     }
     if (cov <= 0) return under;
@@ -177,8 +216,8 @@ float4 shade(float2 p) {
     float part = dispersion * lerp(1, -0.55, smoothstep(0, 0.5, away)) * (1 - across_share);
     float side = n.x * n.x * n.x * n.x;
     float shift = bend(depth, side);
-    float strip = pinch > 0 ? lerp(1, 1 - side, sideways) * (1 - smoothstep(0.5, 0.8, depth / max(pinch_width, 1))) : 0;
-    float2 across = float2(-n.y, n.x) * dispersion * across_share * max(abs(shift), pinch * strip);
+    float strip = Pinch > 0 ? lerp(1, 1 - side, sideways) * (1 - smoothstep(0.5, 0.8, depth / max(pinch_width, 1))) : 0;
+    float2 across = float2(-n.y, n.x) * dispersion * across_share * max(abs(shift), Pinch * strip);
     float apart = abs(across.x) + abs(across.y);
     // How many pixels behind one of the glass covers: near the edge that is many, so more of them are looked at.
     float foot = abs(1 - bend(depth + 0.5, side) + bend(max(depth - 0.5, 0), side));
@@ -213,23 +252,26 @@ float4 shade(float2 p) {
     }
     // Only the brightness is changed, so that colours pass at full strength.
     float lum = luma(c);
-    c = lerp(c, saturate(tone(lum) + (c - lum) * saturation), opacity);
+    c = lerp(c, saturate(tone(lum) + (c - lum) * saturation), Thick);
     if (inner_shadow > 0.001) {
-        float ds = sd(p - float2(0, 7.2 * ppp) - centre, halves, radius, power).x;
+        float ds = shape(p - float2(0, 7.2 * ppp)).x;
         float x = (ds / ppp + 3) / 5.2;
-        c *= 1 - inner_shadow * exp(-0.5 * x * x) * opacity;
+        c *= 1 - inner_shadow * exp(-0.5 * x * x) * Thick;
     }
     // Light along the upper and the lower edge.
     float level = n.y * n.y * (gauss(depth / max(rim_width, 0.9)) + inner_glow * exp(-depth / max(2.7 * ppp, 1)));
-    c = saturate(c + rim * level * lerp(0.33, 0.72, darkness) * opacity);
-    if (glow > 0.001) {
-        float l = lower(p);
-        c = lerp(c, accent.rgb, l * max(0.62 * gauss(depth / max(0.62 * ppp, 0.9)), 0.36 * exp(-0.5 * pow(depth / (2.6 * ppp), 2))));
+    c = saturate(c + rim * level * lerp(0.33, 0.72, darkness) * Thick);
+    if (lit > 0.001) {
+        c = lerp(c, accent.rgb, lit * max(0.62 * gauss(depth / max(0.62 * ppp, 0.9)), 0.36 * exp(-0.5 * pow(depth / haze, 2))));
     }
-    float a = cov * smoothstep(0, 0.25, opacity);
+    float a = cov * smoothstep(0, 0.25, Thick);
     return float4(saturate(c) * a, a) + under * (1 - a);
 }
-float4 glass(V i) : SV_Target { return shade(i.pos.xy - float2(0, lane)); }
+float how_seen(float2 p) { return lerp(rest_seen, seen, drops(p).w); }
+float4 glass(V i) : SV_Target {
+    float2 p = i.pos.xy - float2(0, lane);
+    return shade(p) * (meld > 0 ? how_seen(p) : seen);
+}
 
 // What the drop looks at: the pills over what is behind them, with what is on them beside the drop. Those in it are put there later, larger.
 float4 below(V i) : SV_Target {
@@ -245,7 +287,9 @@ float4 below(V i) : SV_Target {
 }
 float4 copy(V i) : SV_Target { return float4(backdrop.Load(int3(i.pos.xy, 0)).rgb, 1); }
 float4 larger(V i) : SV_Target {
-    float2 p = drop.xy + (i.pos.xy - drop.xy) / magnify;
-    return icons.SampleLevel(samp, p / size, 0) * in_drop(i.pos.xy);
+    float4 f = drops(i.pos.xy);
+    float4 c = icons.SampleLevel(samp, (drop.xy + (i.pos.xy - drop.xy) / magnify) / size, 0);
+    if (f.w < 1) c = lerp(icons.SampleLevel(samp, (rest.xy + (i.pos.xy - rest.xy) / rest_magnify) / size, 0), c, f.w);
+    return c * edge_aa(f.x);
 }
-float4 cut(V i) : SV_Target { return float4(backdrop.Load(int3(i.pos.xy, 0)).rgb, 1) * in_drop(i.pos.xy); }
+float4 cut(V i) : SV_Target { return float4(backdrop.Load(int3(i.pos.xy, 0)).rgb, 1) * in_drop(i.pos.xy) * how_seen(i.pos.xy); }

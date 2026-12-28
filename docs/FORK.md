@@ -87,6 +87,9 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
   A box that is one button gets it around all of it, like the weather with its forecast. It glides from one thing to the next, stretches on the
   way, and magnifies what is in it: a rounded square on icons, as wide as the part on others, and around the whole pill if that is one button. Such a pill
   grows with it, so both look like one larger drop, and the purple light of the Start pill is on the edge of that.
+- **A round drop rests on the app in use**, with purple light from below in place of the mark under that app. When the other drop comes to it, the two flow
+  together, and when it goes on they part again, with a neck between them on the way. Another app in use: it glides there.
+- **On its way a drop bends much, at rest little** (`stirred`, `CALM` in `liquid.rs`), so that what it stands on can be seen as it is.
 - **In the Start pill** a light from the lower edge goes along with the pointer, under the text, as the drop is around all of it and does not say what a click will open.
 - Labels and previews stay clear of it. It lets go while something is dragged.
 - **Menus, tips, the settings and folder cards in Start** are the same glass as panels, and show what of ours is below them. On menus, tips and folder cards all of the blur is there
