@@ -30,6 +30,8 @@ everything of the original up to 0.6.1, and goes its own way: one person's taste
 - **The volume shows next to the music**, right of the song, or in the same place without one. Start and the time stay as they are. With the bar hidden, the pill
   with the music comes out for it, alone or beside a notification. The wheel changes the volume on that pill, but not over its tray icons, and no longer on Start.
 - **The bar hides by itself on one screen and stays on another**, as set for each in the settings of the bar. A change for one never changes the others.
+- **A pill that came out alone keeps the edge below it.** With the bar hidden, the pointer at the edge brings it up, but not over a notification or the music, or
+  right beside them: whoever aims at the button there does not want the rest (`Overlay::taken`).
 - **Tray icons are pinned, hidden and sorted for each screen alone.** A new screen begins like the main one; after the first change none of them follows another.
 - No island rises under the pointer, and none casts a shadow. App icons still grow.
 - The **Start pill** has a soft rim in the accent colour along its lowest third, with a faint glow that stays close. Under the pointer it rises to the

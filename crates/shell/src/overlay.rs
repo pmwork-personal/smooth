@@ -72,6 +72,8 @@ fn holds_the_bar(w: &What) -> bool {
 const SOON: Duration = Duration::from_millis(12);
 /// How far beside a part of a pill the pointer still means it.
 const BETWEEN: f32 = 12.0;
+/// This close beside a pill that came out alone, the pointer at the edge still means the pill. Its last button is at its end.
+const BESIDE: f32 = 24.0;
 /// How long a bar that hides stays after something of it was closed.
 const STAY: Duration = Duration::from_secs(1);
 /// Whoever has just closed something may want the next thing on the bar, so it does not leave at once.
@@ -152,6 +154,10 @@ impl Side {
     fn some(self) -> bool {
         matches!(self, Side::Pill | Side::Sound | Side::Both)
     }
+}
+
+fn taken(side: Side, bar: impl IntoIterator<Item = (Island, Rect)>, x: f32) -> bool {
+    side.some() && bar.into_iter().any(|(i, r)| side.shows(i) && x >= r.x - BESIDE && x <= r.right() + BESIDE)
 }
 
 #[derive(Default, Clone)]
@@ -1101,6 +1107,11 @@ impl Overlay {
         }
     }
 
+    /// Is this place along the edge taken by a pill that came out alone? Whoever is busy with it does not call the rest.
+    pub fn taken(&self, x: f32) -> bool {
+        taken(self.side, self.bar.iter().map(|b| (b.0, b.1.rect)), x)
+    }
+
     /// The places whose list changed under its chrome since anyone asked.
     pub fn swapped(&mut self) -> Vec<Slot> {
         let mut out = vec![];
@@ -1694,6 +1705,19 @@ mod tests {
         assert_eq!(s.until(false, later(600)), Some(later(1100)));
         assert_eq!(s.until(false, later(1100)), None);
         assert_eq!(s.until(false, later(5000)), None);
+    }
+    #[test]
+    fn a_pill_that_came_out_alone_has_the_edge_below_it() {
+        let bar = [(Island::Apps, rect(900.0, 0.0, 600.0, 48.0)), (Island::Pill, rect(1000.0, 0.0, 400.0, 48.0)), (Island::Status, rect(2000.0, 0.0, 200.0, 48.0))];
+        let calls = |side, x| !taken(side, bar, x);
+        // From its middle past the button at its end, with a hand that is not quite steady, and out into the open.
+        let way: Vec<bool> = (1200..1500).map(|x| calls(Side::Pill, x as f32)).collect();
+        assert_eq!(way.iter().position(|c| *c), Some(1425 - 1200), "not before it is well past the end");
+        assert!(way[225..].iter().all(|c| *c), "and then everywhere, also where the hidden apps have their place");
+        assert!(!calls(Side::Pill, 980.0) && calls(Side::Pill, 970.0));
+        // Of the others only those that are out count.
+        assert!(calls(Side::Pill, 2100.0) && !calls(Side::Both, 2100.0) && !calls(Side::Sound, 2100.0) && calls(Side::Sound, 1200.0));
+        assert!(calls(Side::Gone, 1200.0) && calls(Side::Panel, 1200.0));
     }
     #[test]
     fn the_bar_leaves_only_when_nobody_needs_it() {

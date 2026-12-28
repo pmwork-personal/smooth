@@ -742,7 +742,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.calls(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -1872,6 +1872,10 @@ impl App {
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
+    }
+    /// Is the pointer at the edge to bring the bar up? Over what came out alone it is there for that.
+    pub fn calls(&self, s: &Overlay) -> bool {
+        self.at_edge(s) && !self.along(s).is_some_and(|x| s.taken(x))
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
