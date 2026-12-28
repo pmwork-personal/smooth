@@ -456,12 +456,7 @@ impl App {
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
-                if smooth_core::release::FORK {
-                    // The program published there is not this one, and would take its place.
-                    if let Some(page) = self.st.update.newer().map(|r| r.page.clone()) {
-                        self.act(Act::Url(page), at);
-                    }
-                } else if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
+                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
                     crate::update::fetch(&self.link, r, self.run.trial);

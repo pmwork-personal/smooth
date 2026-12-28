@@ -3,8 +3,7 @@
 A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0, has
 everything of the original up to 0.6.0, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
 
-[DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it. The
-README is still the original's, so where the two disagree, this page is right.
+[DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it.
 
 ## What is different
 
@@ -113,7 +112,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
-- **Updates** open the page of the release. Installing the original would undo all of this.
+- **Updates** come from the releases of this version, and are installed with a click.
 
 ## Where it is in the code
 
@@ -202,7 +201,7 @@ versions apart even if neither is late, without putting any load on the card. Wh
 
 ## The original
 
-The remote `upstream` is the original and is looked at regularly. Fixes come over by merging `upstream/main`. Clashes are most likely in the bar, Start,
+The remote `upstream` is the original. It is looked at regularly for what is worth taking over, and for nothing else. That comes over by merging `upstream/main`. Clashes are most likely in the bar, Start,
 quick settings and the updater.
 
 ## Open

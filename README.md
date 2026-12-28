@@ -1,52 +1,35 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
+<p align="center"><img src="docs/images/bar.jpg" width="100%" alt="The bar: the Start pill with time, weather and bell, and the apps. A round drop of glass rests on the app in use, a square one is on the app under the pointer"></p>
 <h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center">A shell for Windows 11 made of clear, bending glass: a floating bar, one large panel, and drops that flow together.</p>
+<p align="center"><a href="https://github.com/pmwork-personal/smooth/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a> · <a href="docs/FORK.md">How it differs from the program it is based on</a></p>
 
-> This is a personal version of [Smooth by fursonek](https://github.com/fursonek/smooth). [What is different here](docs/FORK.md).
-> The rest of this page is the original’s.
+![The panel: search, pins and all apps on the left; time, forecast, notifications and calendar on the right](docs/images/panel.jpg)
 
-![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
+Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program written in Rust. No browser engine, no
+background service, no account.
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
-written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
-
-> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
-> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
-
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+> **Early, and made for one person's taste.** So far it has run on one PC. It is careful with your taskbar, but expect rough edges.
+> `smooth.exe --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
-activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
-previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
-screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
-while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
-sides.
+**Glass.** The bar and its panels bend what is behind them, live, videos and HDR included. Nothing of the screen is recorded. A drop of clear glass is on
+whatever you point at, and a round one rests on the app in use. When the two meet they flow together, and part again with a neck between them.
 
-Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
-player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
-to hide these controls.
+**The bar** has pills for the apps, for Start with the time, the weather and the bell, for music, sound and network, and for processor, graphics card, disks and
+more. Drag them to the left, the middle or the right. Every screen can have its own pills in its own order, its own tray icons, and can hide its bar or keep it.
+Apps can be put into folders, and what runs steps out of its folder for as long as it does.
 
-**It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
-light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
-three speeds.
+**The panel** opens from the Start pill: search, pins, folders and all apps, next to the time, the forecast, notifications and the calendar. What you
+clicked is shown whole and the rest in short. With *Phone Link* set up, your phone is in it too.
 
-**The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
-
-- player with seeking, timer and focus mode;
-- stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+**Do not disturb** can be Smooth's own: Windows stays quiet, and Smooth still tells you, or the two go together. One switch decides.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
-
-![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
@@ -62,17 +45,17 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
-mode, colour picker, night light, and the icons other programs keep in the notification area.
+**Quick settings** hold the player, Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power mode, colour picker and
+night light. The volume shows next to the music when it changes, and the wheel changes it there.
 
-![Light theme: weather, home panel and Start](docs/images/light.jpg)
+![Quick settings, dark and light](docs/images/quick.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
-and no movement when Windows is told to show no animations.
+There is a dark and a light theme, keyboard control everywhere, names and values for screen readers, and no movement when Windows is told to show no animations.
+
+![The same panel in the light theme](docs/images/light.jpg)
 
 **Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
-简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
-or another language is [a small change](CONTRIBUTING.md#languages).
+简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. What is new in this version is in English and Polish so far.
 
 | Keys | |
 |---|---|
@@ -101,7 +84,7 @@ Click it to show the desktop and click again to bring your windows back. Drag it
 
 To keep a notification-area icon on the bar, open the icons with the arrow and drag it down onto the bar.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
-Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
+Drag the group to move it. When space runs out, select the count to see the rest.
 
 ## Your taskbar always comes back
 
@@ -115,7 +98,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest). It is one file:
+Download `smooth.exe` from the [latest release](https://github.com/pmwork-personal/smooth/releases/latest). It is one file:
 
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
@@ -123,33 +106,33 @@ smooth.exe              the real thing
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+**Windows will warn you.** The file is not signed, so SmartScreen shows a blue window at the first start, and a virus scanner may be suspicious of a program
+that hardly anybody has yet. It is built by GitHub from the code on this page, not on somebody's computer. You can check that: compare it with `SHA256SUMS.txt`
+of the release, or run `gh attestation verify smooth.exe -R pmwork-personal/smooth`. If you are not sure, do not run it.
+
+To build it yourself, get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, and run `cargo build --release`; the program is then in
+`target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so. The program this one is based on uses the same folder, so do not
+run the two on one PC.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
-**Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+**Updates** come from inside. When there is a new version on this page, the pill says so; a click shows what is new, and *Update now* brings it. If the new version
+does not start, the old one takes its place again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Live glass is not free. Measured on one PC with a fast graphics card and two large screens (5120 × 2160 and 1440 × 2560), December 2026:
 
 | | |
 |---|---|
 | Program file | 4.2 MB, nothing beside it |
-| From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
-| Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
-| The guard process | under 1 MB |
+| Private memory | about 300 MB |
+| Processor, in ordinary use | about 8 % of one core |
 
-The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
-time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+The glass is only drawn again when something behind it or on it changes. Smaller screens need less. How it does on a weak graphics card or a laptop has not been tried.
 
 ## Privacy
 
@@ -159,7 +142,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/pmwork-personal/smooth/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
@@ -209,11 +192,13 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 | [`crates/shell`](crates/shell) | the program |
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
-The film and the banner above are code too: see [`film`](film).
 
-## Licence
+## Where it comes from, and the licence
 
-The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
-MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
+Smooth is based on [Smooth by fursonek](https://github.com/fursonek/smooth) and has been changed a great deal since December 2026; [docs/FORK.md](docs/FORK.md) says
+how. The optics of the glass are those of [rust-glass](https://github.com/MasterKPG/rust-glass).
+
+The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under MIT or Apache 2.0. Weather data by
+[Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

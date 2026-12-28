@@ -4,6 +4,7 @@ Always here, whatever opens folders
 Arke is gone, but Windows still asked for it
 Arke is not on this computer, so Explorer does it
 As long as none are pinned. Then the others wait behind an arrow
+Based on Smooth by fursonek, with a look and features of its own.
 Clear all
 Copying your folders from Windows
 Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three.
@@ -34,7 +35,6 @@ Only here, until you switch it on in Arke too
 Open Windows Explorer
 Open and rename
 Open folders with
-Open its page
 Opens with the network and sound icons
 Phone Link
 Pins and folders of Windows

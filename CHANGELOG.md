@@ -3,7 +3,38 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.1
+
+The first version of its own. It has everything of Smooth 0.6.0 by fursonek, and this on top.
+
+### New
+
+- Glass that bends what is behind it, live, on the bar and on every panel, in the dark and in the light theme.
+- A drop of clear glass is on whatever you point at, and a round one rests on the app in use. When they meet they flow together.
+- One large panel for Start, notifications, weather and calendar. What you clicked is shown whole, and the rest in short.
+- Pills go to the left, the middle or the right. Every screen can have its own pills and tray icons, and can hide its bar or keep it.
+- Folders for apps, in Start and on the bar. An app that runs steps out of its folder.
+- The weather is in the Start pill, and its forecast opens in the panel.
+- The volume shows next to the music. The wheel changes it there, and nowhere else on the bar.
+- Tray icons open in a card of their own. Drag them between the bar and the card.
+- Do not disturb of its own: Windows stays quiet, and Smooth still tells you. Or keep the two together, under Settings → Notifications.
+- Your phone in the panel, if Phone Link is set up.
+- Folders can open in Arke, and files in Start can be found by Everything or Arke.
+
+### Better
+
+- Tray icons of programs that do not send them again are remembered, or found after signing in.
+- Smooth stays when the terminal it was started from is closed.
+
+### Known
+
+- It has run on one PC so far, and needs more memory than the program it is based on: about 300 MB with two large screens.
+- What is new here is in English and Polish only.
+
 ## 0.6.0
+
+This version and those below are of the program this one is based on.
+
 
 ### New
 

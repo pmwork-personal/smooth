@@ -36,7 +36,7 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 Everything has it, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
 - HDR video behind it was tried live and is good. Still to try: a busy graphics card, the second monitor for a day, a driver reset. Its memory over many hours.
-- Menus keep the plain highlight, on purpose. The settings have it as well; the drop could go there.
+- Menus and settings keep the plain highlight, on purpose.
 
 ### 2. Arke in the same look
 
