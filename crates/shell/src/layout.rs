@@ -86,8 +86,8 @@ pub fn islands_at(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     items.retain(|i| i.kind != Island::Gpu || st.stats.gpu.is_some());
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others - lines);
-        ctx.apps = fit_apps(n, bar::SLOT, 10.0, room);
+        let (least, room) = (2.0 * bar::ENDS + bar::SLOT, ctx.w - MARGIN * 2.0 - others - lines);
+        ctx.apps = fit_apps(n, bar::SLOT, 2.0 * bar::ENDS, room);
         if n == 0 && room >= 0.0 || n > 0 && ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -455,6 +455,11 @@ mod tests {
             st.volume_until = Some(std::time::Instant::now());
             assert_eq!(wide(&st, Island::Status), music);
         }
+    }
+    #[test]
+    fn the_ends_of_the_apps_go_around_the_round_drop() {
+        assert_eq!(smooth_compose::liquid::ROUND, bar::PILL_H);
+        assert_eq!(bar::ENDS + bar::SLOT / 2.0, bar::PILL_H / 2.0);
     }
     #[test]
     fn three_zones() {

@@ -17,6 +17,8 @@ pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 /// The room for one app on the bar, and for the icon of Start.
 pub const SLOT: f32 = 45.0;
+/// Before the first app and after the last, so that the middle of those is the middle of the round ends.
+pub const ENDS: f32 = (PILL_H - SLOT) / 2.0;
 const START_SLOT: f32 = 42.0;
 /// The room of a line between apps.
 pub const LINE: f32 = 9.0;
@@ -667,7 +669,7 @@ pub fn folder_name(st: &State, id: &str, monitor: isize) -> String {
 }
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    f.gap(5.0);
+    f.gap(ENDS);
     let row = st.row_on(ctx.monitor);
     let n = row.len().min(ctx.apps);
     let lines = smooth_core::groups::lines(&row, &st.cfg.bar.app_folders);
@@ -704,15 +706,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    f.gap(5.0);
+    f.gap(ENDS);
 }
 /// The bar while a folder is open: nothing but what is in it.
 fn inside(f: &mut Flow, st: &State, ctx: Ctx, id: &str) {
-    f.gap(5.0);
+    f.gap(ENDS);
     for t in st.in_folder(id, ctx.monitor) {
         app(f, st, &t);
     }
-    f.gap(5.0);
+    f.gap(ENDS);
 }
 pub fn folder_size(st: &State, sh: &Shared, ctx: Ctx, id: &str) -> (f32, f32) {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H };

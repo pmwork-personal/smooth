@@ -363,8 +363,8 @@ impl Drop {
     }
 }
 
-/// How large the resting drop is, in units.
-const ROUND: f32 = 42.0;
+/// How large the resting drop is, in units: as high as the pill, whose ends go right around it on the first app and on the last.
+pub const ROUND: f32 = 46.0;
 /// How much of the coloured light it has along its lower edge. It takes the place of the mark under that app.
 const LIGHT: f32 = 0.8;
 /// From how far down that begins, 0 in the middle and 1 at the lower end, and how wide it is compared with the one of the Start pill.
