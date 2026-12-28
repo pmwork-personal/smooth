@@ -101,13 +101,12 @@ const PILL: Material = Material {
 };
 /// On panels are small and dim words, so they are a little darker.
 const PANE_TINT: f32 = 0.24;
-/// The panels: the same edge, and from there a long way to frost so soft that nothing behind can be made out. More than this
-/// the shader cannot do. Their rim is the one of `Glass`: that is exactly at the edge while they grow and shrink, and two of them would show.
+/// The panels: the same edge, and from there a long way to frost so soft that nothing behind can be made out. Their rim is the one of `Glass`: that is exactly at the edge while they grow and shrink, and two of them would show.
 const PANE: Material = Material { refraction: 34.0, depth: 20.0, blur: (25.0, 0.0, 70.0), range: (0.0, PANE_TINT), saturation: PANE_TINT, rim: (0.0, 0.6), inner_glow: 0.0, ..PILL };
 /// The white glass of the light theme bends in the same way. So much white is in it: with less, small words cannot be read over something black.
 const WHITE: f32 = 0.63;
-/// As many levels as that much blur needs.
-const SOFT: usize = 6;
+/// As many levels as the most blur needs: with seven, 80 pixels.
+const SOFT: u32 = 7;
 /// How far a panel may swing over its place, in units.
 const SWINGS: f32 = 30.0;
 /// The drop itself, clear.
@@ -508,10 +507,22 @@ struct Pane {
     upper: Option<(SpriteVisual, ContainerVisual)>,
     at: Rect,
     rides: bool,
+    out: Sheet,
+}
+/// The glass of a panel as a picture of its own, for somebody who puts it into another tree than ours.
+#[derive(Clone)]
+pub struct Sheet {
+    /// Another one for each sheet.
+    pub id: u64,
+    pub chain: IDXGISwapChain1,
+    /// There is something on it.
+    pub drawn: Arc<AtomicBool>,
 }
 /// What the thread needs to draw on one.
 struct Fresh {
     id: u64,
+    edge: Option<Edge>,
+    drawn: Arc<AtomicBool>,
     item: GraphicsCaptureItem,
     under: Option<GraphicsCaptureItem>,
     upper: Option<(GraphicsCaptureItem, IDXGISwapChain1)>,
@@ -519,6 +530,17 @@ struct Fresh {
     rides: bool,
     chain: IDXGISwapChain1,
     at: Rect,
+}
+/// How glass bends and blurs, if not as a panel does. All in units of the interface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edge {
+    /// How far in it bends.
+    pub depth: f32,
+    /// How far from there it takes what is seen at the edge.
+    pub refraction: f32,
+    /// How much it is blurred where that is whole, and how far in that is. At the edge it is not.
+    pub blur: f32,
+    pub whole: f32,
 }
 /// A piece of glass that is, or was, a panel.
 pub struct Panel<'a> {
@@ -537,6 +559,10 @@ pub struct Panel<'a> {
     pub drops: bool,
     /// How far in it is frosted whole, in units of the interface, if that is sooner than on a panel: what is small has words near its edge.
     pub frosted: Option<f32>,
+    pub edge: Option<Edge>,
+    /// It is at the corner of its window and changes its size with that. Its sheet is as large as so many pixels times a whole number, so that it
+    /// does not need another one all the time.
+    pub room: Option<f32>,
 }
 pub struct Liquid {
     wish: Arc<Mutex<Wish>>,
@@ -565,6 +591,37 @@ pub struct Liquid {
     size: (f32, f32),
     top: f32,
     scale: f32,
+}
+
+/// The small programs for the graphics card.
+const PARTS: [&str; 9] = ["vs", "scene", "scene_on", "half_size", "glass", "below", "copy", "larger", "cut"];
+/// One of them, translated once for all glass there will be: that takes a third of a second for all of them.
+fn code(name: &str) -> Result<Arc<Vec<u8>>> {
+    static CODE: [Mutex<Option<Arc<Vec<u8>>>>; PARTS.len()] = [const { Mutex::new(None) }; PARTS.len()];
+    let place = PARTS.iter().position(|p| *p == name).ok_or(Error::from(E_INVALIDARG))?;
+    // Whoever comes second waits for the first.
+    let mut there = CODE[place].lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = &*there {
+        return Ok(c.clone());
+    }
+    const SOURCE: &str = include_str!("liquid.hlsl");
+    let (entry, to) = (format!("{name}\0"), if name == "vs" { s!("vs_5_0") } else { s!("ps_5_0") });
+    let (mut made, mut wrong) = (None, None);
+    let bytes = |b: &ID3DBlob| unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) }.to_vec();
+    let done = unsafe { D3DCompile(SOURCE.as_ptr() as _, SOURCE.len(), s!("liquid"), None, None, PCSTR(entry.as_ptr()), to, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut made, Some(&mut wrong)) };
+    if let (Err(e), Some(w)) = (&done, wrong) {
+        return Err(Error::new(e.code(), String::from_utf8_lossy(&bytes(&w))));
+    }
+    done?;
+    let made = Arc::new(bytes(&made.ok_or(Error::from(E_FAIL))?));
+    *there = Some(made.clone());
+    Ok(made)
+}
+/// Have them ready before there is any glass, side by side. Returns at once.
+pub fn prepare() {
+    for name in PARTS {
+        let _ = std::thread::Builder::new().name("liquid-code".into()).spawn(move || code(name).map(|_| ()));
+    }
 }
 
 /// What a thread takes over from the one that made it.
@@ -833,6 +890,10 @@ impl Liquid {
             let by = SWINGS * k;
             let (l, t) = ((r.x - by).max(0.0).floor(), (r.y - by).max(0.0).floor());
             let mut at = rect(l, t, (r.right() + by).min(self.window.0).ceil() - l, (r.bottom() + by).min(self.window.1).ceil() - t);
+            if let Some(step) = a.room {
+                let up = |v: f32, most: f32| ((v / step).ceil() * step).min(most);
+                at = rect(0.0, 0.0, up(r.right(), self.window.0), up(r.bottom(), self.window.1));
+            }
             if a.glides {
                 (at.x, at.w) = (0.0, self.window.0);
             }
@@ -850,6 +911,10 @@ impl Liquid {
             self.tell(|w| w.panes = moves);
         }
         Ok(())
+    }
+    /// The sheet of this panel, if it has one.
+    pub fn sheet_of(&self, g: &Glass) -> Option<Sheet> {
+        self.panes.iter().find(|p| p.root == g.root).map(|p| p.out.clone())
     }
     fn pane(&mut self, behind: &Behind, a: &Panel, at: Rect) -> Result<Pane> {
         let c = a.glass.root.Compositor()?;
@@ -904,11 +969,23 @@ impl Liquid {
             (None, None)
         };
         self.count += 1;
+        let out = Sheet { id: self.count, chain: chain.clone(), drawn: Default::default() };
         if let Ok(mut f) = self.fresh.lock() {
             let under = under.as_ref().map(GraphicsCaptureItem::CreateFromVisual).transpose()?;
-            f.push(Hand(Fresh { id: self.count, item: GraphicsCaptureItem::CreateFromVisual(&source)?, under, upper: drawn, frosted: a.frosted, rides: a.rides, chain, at }));
+            f.push(Hand(Fresh {
+                id: self.count,
+                edge: a.edge,
+                drawn: out.drawn.clone(),
+                item: GraphicsCaptureItem::CreateFromVisual(&source)?,
+                under,
+                upper: drawn,
+                frosted: a.frosted,
+                rides: a.rides,
+                chain,
+                at,
+            }));
         }
-        Ok(Pane { id: self.count, root: a.glass.root.clone(), sheet, source, below: a.below.clone(), under, upper, at, rides: a.rides })
+        Ok(Pane { id: self.count, root: a.glass.root.clone(), sheet, source, below: a.below.clone(), under, upper, at, rides: a.rides, out })
     }
     /// A picture of what is on this pill, where it is on the strip.
     fn seen(&self, g: &Glass) -> Result<SpriteVisual> {
@@ -1150,6 +1227,7 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
             if fresh {
                 d.pane(p, r, round)?;
                 p.was = (r, round);
+                p.drawn.store(true, Relaxed);
             }
             let Some(u) = &mut p.upper else { continue };
             let things = match &u.live {
@@ -1298,6 +1376,8 @@ impl Upper {
 /// The sheet of a panel, and what is needed to draw on it.
 struct Board {
     id: u64,
+    edge: Option<Edge>,
+    drawn: Arc<AtomicBool>,
     live: Live,
     chain: IDXGISwapChain1,
     at: Rect,
@@ -1333,12 +1413,14 @@ impl Board {
             rides: f.rides,
             under,
             id: f.id,
+            edge: f.edge,
+            drawn: f.drawn,
             live: Live::new(dev, &f.item, DirectXPixelFormat::R16G16B16A16Float)?,
             chain: f.chain,
             at: f.at,
             view: view(dev, &scene, None)?,
             scene,
-            behind: pyramid(dev, size, SOFT as u32)?,
+            behind: pyramid(dev, size, SOFT)?,
             was: Default::default(),
         })
     }
@@ -1387,6 +1469,8 @@ fn target(dev: &ID3D11Device, t: &ID3D11Texture2D, level: u32) -> Result<ID3D11R
     v.ok_or(E_FAIL.into())
 }
 fn pyramid(dev: &ID3D11Device, size: (u32, u32), levels: u32) -> Result<Pyramid> {
+    // Something small cannot be halved as often.
+    let levels = levels.min(u32::BITS - size.0.max(size.1).leading_zeros()).max(1);
     let t = texture(dev, size, DXGI_FORMAT_R10G10B10A2_UNORM, levels, true)?;
     Ok(Pyramid { all: view(dev, &t, None)?, levels: (0..levels).map(|l| Ok((view(dev, &t, Some(l))?, target(dev, &t, l)?))).collect::<Result<_>>()? })
 }
@@ -1439,33 +1523,20 @@ impl Drawer {
             unsafe { dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: bytes as u32, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, Some(&mut b))? };
             b.ok_or(E_FAIL.into())
         };
-        const SOURCE: &str = include_str!("liquid.hlsl");
-        let compile = |name: PCSTR, to: PCSTR| -> Result<ID3DBlob> {
-            let (mut code, mut wrong) = (None, None);
-            let done = unsafe { D3DCompile(SOURCE.as_ptr() as _, SOURCE.len(), s!("liquid"), None, None, name, to, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut code, Some(&mut wrong)) };
-            if let (Err(e), Some(w)) = (&done, wrong) {
-                let text = unsafe { std::slice::from_raw_parts(w.GetBufferPointer() as *const u8, w.GetBufferSize()) };
-                return Err(Error::new(e.code(), String::from_utf8_lossy(text)));
-            }
-            done?;
-            code.ok_or(E_FAIL.into())
-        };
-        let bytes = |b: &ID3DBlob| unsafe { std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()) };
-        let pixel = |name: PCSTR| -> Result<ID3D11PixelShader> {
-            let b = compile(name, s!("ps_5_0"))?;
+        let pixel = |name: &str| -> Result<ID3D11PixelShader> {
             let mut p = None;
-            unsafe { dev.CreatePixelShader(bytes(&b), None, Some(&mut p))? };
+            unsafe { dev.CreatePixelShader(&code(name)?, None, Some(&mut p))? };
             p.ok_or(E_FAIL.into())
         };
         let shaders = Shaders {
-            scene: pixel(s!("scene"))?,
-            scene_on: pixel(s!("scene_on"))?,
-            half: pixel(s!("half_size"))?,
-            glass: pixel(s!("glass"))?,
-            below: pixel(s!("below"))?,
-            copy: pixel(s!("copy"))?,
-            larger: pixel(s!("larger"))?,
-            cut: pixel(s!("cut"))?,
+            scene: pixel("scene")?,
+            scene_on: pixel("scene_on")?,
+            half: pixel("half_size")?,
+            glass: pixel("glass")?,
+            below: pixel("below")?,
+            copy: pixel("copy")?,
+            larger: pixel("larger")?,
+            cut: pixel("cut")?,
         };
         let scene = texture(&dev, (w, h), DXGI_FORMAT_R16G16B16A16_FLOAT, 1, false)?;
         let frame = Frame {
@@ -1485,9 +1556,8 @@ impl Drawer {
         let mut over = None;
         unsafe {
             // Nothing of this ever changes, as nobody else draws here.
-            let b = compile(s!("vs"), s!("vs_5_0"))?;
             let mut v = None;
-            dev.CreateVertexShader(bytes(&b), None, Some(&mut v))?;
+            dev.CreateVertexShader(&code("vs")?, None, Some(&mut v))?;
             dc.VSSetShader(v.as_ref(), None);
             dc.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             let mut s = None;
@@ -1585,8 +1655,8 @@ impl Drawer {
             dc.Draw(3, 0);
         }
     }
-    fn blur(&self, p: &Pyramid, part: Part, levels: usize) {
-        for l in 1..levels {
+    fn blur(&self, p: &Pyramid, part: Part, levels: u32) {
+        for l in 1..p.levels.len().min(levels as usize) {
             self.draw(&self.shaders.half, [Some(&p.levels[l - 1].0), None, None], &p.levels[l].1, l as u32, part, false);
         }
     }
@@ -1619,7 +1689,7 @@ impl Drawer {
         self.put(0, &self.frame);
         for part in parts {
             self.draw(&self.shaders.scene, [Some(&self.scene_view), None, None], &self.behind.levels[0].1, 0, part, false);
-            self.blur(&self.behind, part, LEVELS as usize);
+            self.blur(&self.behind, part, LEVELS);
         }
         unsafe {
             // It may still be looked at from drawing the drop.
@@ -1655,6 +1725,7 @@ impl Drawer {
         self.blur(&p.behind, part, SOFT);
         let round = round.min(r.w.min(r.h) / 2.0);
         let look = p.frosted.map_or(PANE, |by| PANE.soon(by));
+        let look = p.edge.map_or(look, |e| Material { refraction: e.refraction, depth: e.depth, blur: (e.blur, look.blur.1, e.whole), ..look });
         self.put(1, &self.lit(look.white(self.light).numbers(r, ([round; 2], 2.0), 1.0, self.scale, 0.0)));
         let done = self.show_on(&p.chain, |back| {
             let own;
@@ -1861,23 +1932,12 @@ mod tests {
     }
     #[test]
     fn the_shader_is_sound() {
-        let source = include_str!("liquid.hlsl");
-        for (name, to) in [
-            (s!("vs"), s!("vs_5_0")),
-            (s!("scene"), s!("ps_5_0")),
-            (s!("half_size"), s!("ps_5_0")),
-            (s!("glass"), s!("ps_5_0")),
-            (s!("below"), s!("ps_5_0")),
-            (s!("copy"), s!("ps_5_0")),
-            (s!("larger"), s!("ps_5_0")),
-            (s!("cut"), s!("ps_5_0")),
-        ] {
-            let (mut code, mut wrong) = (None, None);
+        for name in PARTS {
             let t = Instant::now();
-            let done = unsafe { D3DCompile(source.as_ptr() as _, source.len(), None, None, None, name, to, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &mut code, Some(&mut wrong)) };
-            let text = wrong.map(|w: ID3DBlob| unsafe { String::from_utf8_lossy(std::slice::from_raw_parts(w.GetBufferPointer() as *const u8, w.GetBufferSize())).to_string() });
-            assert!(done.is_ok(), "{text:?}");
-            println!("{} ms {text:?}", t.elapsed().as_millis());
+            assert!(!code(name).unwrap().is_empty());
+            let first = t.elapsed();
+            assert!(Arc::ptr_eq(&code(name).unwrap(), &code(name).unwrap()));
+            println!("{name}: {} ms", first.as_millis());
         }
     }
 }

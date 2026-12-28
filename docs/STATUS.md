@@ -19,6 +19,10 @@ Everything of the original up to 0.6.0 is in, and on top of that, newest first:
 | A click anywhere closes what is open; the hidden bar waits a second after that | In daily use |
 | Folders on the bar, Start and notifications in one panel with the phone, things that open like a drop | In daily use |
 | Glass that is clear at the edge and bends what is behind it, live, HDR included | In daily use |
+| Arke with one click | Built and tested; a real download and installation were not tried |
+| Arke in the accent colour | Tried live and good |
+| The glass behind the windows of the official Arke | Tried live for a short time |
+| Our own version of Arke, with the glass inside its windows | Tried live and good; not published |
 
 ## Known, and not finished
 
@@ -40,8 +44,10 @@ Everything has it, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
 ### 2. Arke in the same look
 
-Whether the file manager stays the official one or becomes a copy with this look is open. A look at how far its own settings go comes first. What speaks against a
-copy is work with nearly every release of Arke.
+Arke stays the official one and updates itself; Smooth dresses it from outside. The first part, one click to install it and the accent colour, is built. So is
+the glass behind its windows. Off screen it keeps up with a drag within 2 pixels in 95 of 100 frames. To see live: a real drag, minimizing, snapping, HDR, two windows.
+It was decided on 2026-12-27 to have a version of Arke of our own as well, as pure black cannot let anything through from outside: few changes on top of the
+official source, taken over anew with each release. It builds without the tools of Microsoft. Published, it needs a name and a logo of its own.
 
 ### 3. Always
 

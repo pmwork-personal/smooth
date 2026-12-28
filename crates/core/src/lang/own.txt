@@ -17,6 +17,7 @@ Folders
 Folders open in Explorer again
 Games
 Folders: {}
+Glass behind Arke
 Graphics card
 In all of Windows, not only here
 Its Start opens for a moment
@@ -29,6 +30,7 @@ New folder
 New ones arrive here without a banner
 Not installed, so Windows does it
 Not running, so Windows does it
+Not while Arke is pure black or solid: nothing shines through then
 On all disks it knows
 One panel for both, on screens with room for it
 Only here, until you switch it on in Arke too
@@ -46,6 +48,7 @@ Switch off “Open folders in Arke” in Arke
 Switch on “Search this PC” in Arke
 Take out of the folder
 The folders could not be read. Try again under Start and search in the settings.
+The glass of the bar, behind its windows
 The one of Windows. New ones wait quietly in the home panel
 Together with Windows
 One switch for both. Without it, banners show here while Windows keeps its own back
@@ -67,3 +70,16 @@ Start and time
 Left
 Middle
 Right
+Arke for files and folders
+Arke in the accent colour
+Arke is here
+A fast file manager by Koimsurai, fetched from its page
+Folders you open from here open in it
+Get Arke
+Install
+It changes while none of its windows is open
+It could not be fetched
+It installs itself…
+It is on this computer already
+Its installer did not finish
+On its way:

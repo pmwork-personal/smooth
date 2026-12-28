@@ -35,9 +35,11 @@ pub struct Arke {
     pub installed: bool,
     /// Windows opens folders with it.
     pub chosen: bool,
+    /// Its windows let nothing through.
+    pub solid: bool,
 }
 pub fn arke() -> Arke {
-    Arke { installed: program().is_some(), chosen: registered(CLASSES).is_some() }
+    Arke { installed: program().is_some(), chosen: registered(CLASSES).is_some(), solid: !crate::arke::shines() }
 }
 
 /// A folder, by its full path. Anything else is for `util::open`.

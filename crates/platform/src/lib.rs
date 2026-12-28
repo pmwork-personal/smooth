@@ -4,6 +4,7 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
+pub mod arke;
 pub mod ask;
 pub mod audio;
 pub mod behind;

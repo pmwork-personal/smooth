@@ -223,6 +223,17 @@ fn rows(l: &mut List, p: Page) {
                 _ => tr("Explorer steps in when Arke does not answer"),
             };
             l.pick(tr("Open folders with"), about, picks!(cfg.general.folders, general.folders; "Arke" => Manager::Arke, "Explorer" => Manager::Explorer));
+            if st.arke.installed {
+                l.toggle(tr("Arke in the accent colour"), tr("It changes while none of its windows is open"), cfg.arke.colour, |c| c.arke.colour ^= true);
+                let about = if st.arke.solid { tr("Not while Arke is pure black or solid: nothing shines through then") } else { tr("The glass of the bar, behind its windows") };
+                l.toggle(tr("Glass behind Arke"), about, cfg.arke.glass, |c| c.arke.glass ^= true);
+            } else {
+                let (about, label) = arke_offer(st);
+                match label {
+                    Some(label) => l.button(tr("Get Arke"), &about, label, Act::ArkeGet),
+                    None => drop(l.row(tr("Get Arke"), &about, 0.0)),
+                }
+            }
             l.button(tr("Windows Explorer"), tr("Always here, whatever opens folders"), tr("Open"), Act::WindowsExplorer);
         }
         Page::Look => {
@@ -504,6 +515,15 @@ fn rows(l: &mut List, p: Page) {
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
 /// Which islands are on the bar, and at which side: for each screen, if there are several.
+/// What is said about bringing Arke, and what the button for it says, if there is one now.
+pub fn arke_offer(st: &State) -> (String, Option<&'static str>) {
+    match &st.arke_comes {
+        Stage::Fetching(v) => (format!("{} {}", tr("On its way:"), smooth_core::i18n::percent((v * 100.0).round())), None),
+        Stage::Ready => (tr("It installs itself…").into(), None),
+        Stage::Failed(e) => (e.clone(), Some(tr("Try again"))),
+        _ => (tr("A fast file manager by Koimsurai, fetched from its page").into(), Some(tr("Install"))),
+    }
+}
 /// When the bar hides, on each screen with one.
 fn hiding(l: &mut List) {
     let st = l.ui.st;

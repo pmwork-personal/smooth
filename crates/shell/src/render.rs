@@ -340,6 +340,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "welcome2-arke" => {
+            st.arke.installed = true;
+            What::Welcome(2)
+        }
+        "welcome2-coming" => {
+            st.arke_comes = Stage::Fetching(0.42);
+            What::Welcome(2)
+        }
         "settings-screens" | "settings-screens-own" => {
             let screen = |monitor, key: &str, size| Display { monitor, key: key.into(), size };
             (st.main, st.display) = (1, 2);

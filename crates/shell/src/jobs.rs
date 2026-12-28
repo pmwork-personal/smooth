@@ -81,6 +81,11 @@ pub enum Msg {
     Mended,
     /// Explorer was to open folders again; whether it does.
     GaveBack(bool),
+    /// How much of the installer of Arke is here, 0–1. At 1 it installs.
+    ArkeFetched(f32),
+    ArkeCame(Result<(), os::arke::Wrong>),
+    /// What came of giving Arke this colour.
+    ArkeColour(String, os::arke::Colour),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -371,6 +376,31 @@ pub fn phone(link: &Link) {
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+}
+
+/// Bring Arke, as its maker publishes it. The user has asked for it.
+pub fn arke_get(link: &Link) {
+    let link = link.clone();
+    thread("arke", move || {
+        let mut told = 0.0;
+        let done = os::arke::install(|v| {
+            if v >= told + 0.02 || v >= 1.0 && told < 1.0 {
+                told = v;
+                link.send(Msg::ArkeFetched(v));
+            }
+        });
+        link.send(Msg::ArkeCame(done));
+    });
+}
+pub fn arke_colour(link: &Link, accent: String) {
+    let link = link.clone();
+    thread("arke", move || {
+        // One after the other: each of them may end Arke and start it again.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let done = os::arke::colour(&accent);
+        link.send(Msg::ArkeColour(accent, done));
+    });
 }
 
 /// Folders open nowhere if Arke went away without a word.

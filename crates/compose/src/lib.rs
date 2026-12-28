@@ -13,6 +13,6 @@ pub mod thumbs;
 pub use behind::Behind;
 pub use gfx::{Gfx, Layer};
 pub use glass::{Backdrop, Glass, GlassStyle, Shape};
-pub use liquid::{Aim, Liquid, Panel as LiquidPanel, OVER};
+pub use liquid::{Aim, Edge, Liquid, Panel as LiquidPanel, OVER};
 pub use painter::{Align, Bitmap, Painter, TextStyle};
 pub use thumbs::Thumbs;

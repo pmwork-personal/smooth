@@ -455,6 +455,13 @@ impl App {
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
             Act::LookForUpdate => self.look_for_update(),
+            Act::ArkeGet => {
+                if !matches!(self.st.arke_comes, Stage::Fetching(_) | Stage::Ready) && !self.run.hands_off {
+                    self.st.arke_comes = Stage::Fetching(0.0);
+                    self.dirty |= topic::VIEW;
+                    jobs::arke_get(&self.link);
+                }
+            }
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);

@@ -18,13 +18,40 @@ pub type Place = (isize, Sides);
 /// The windows that reach into `area` (`left, top, right, bottom`), the lowest first. What lies under one that hides
 /// everything there is left out.
 pub fn list(area: Sides) -> Vec<Place> {
+    look(area, None)
+}
+/// The same, but only of what lies under this window.
+pub fn below(top: HWND, area: Sides) -> Vec<Place> {
+    look(area, Some(top))
+}
+/// The visible frame of a window on the desktop, if anybody can see it.
+pub fn shown(h: HWND) -> Option<Sides> {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return None;
+        }
+        let (mut r, mut cloaked) = (RECT::default(), 0u32);
+        DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        (cloaked == 0 && r.right > r.left && r.bottom > r.top).then_some((r.left, r.top, r.right, r.bottom))
+    }
+}
+fn look(area: Sides, under: Option<HWND>) -> Vec<Place> {
     struct Look {
         area: Sides,
+        /// What is above this does not count.
+        under: Option<HWND>,
         found: Vec<Place>,
     }
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         unsafe {
             let look = &mut *(l.0 as *mut Look);
+            if let Some(u) = look.under {
+                if u == h {
+                    look.under = None;
+                }
+                return true.into();
+            }
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
                 return true.into();
             }
@@ -54,7 +81,7 @@ pub fn list(area: Sides) -> Vec<Place> {
             BOOL::from(thin || !hides(at, look.area))
         }
     }
-    let mut look = Look { area, found: vec![] };
+    let mut look = Look { area, under, found: vec![] };
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize));
     }

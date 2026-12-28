@@ -112,6 +112,16 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 - **Covers** that belong to another video are not shown while a browser is late with the right one.
 - **Folders** open in [Arke](https://github.com/Koimsurai/Arke) if it is there and answers, and in Explorer otherwise. *Open Windows Explorer*, in the
   menu of the time, always leads to the real one.
+- **Arke with one click**, in the welcome screen and under Settings → General → Folders. It is the installer its maker publishes, for this account only, and it
+  runs only if the maker's signature is right for that file and version. Nothing of Arke is changed: it updates itself, and is removed like any app.
+- **Arke in the accent colour**, off unless Arke came with that click. Only `accent` in the settings of Arke changes, and only while none of its windows is open:
+  it reads them when it starts, so it ends for a moment and comes back. Switched off, it gets its own colour back.
+- **Glass behind Arke**, off at first, under Settings → General → Folders. Behind each window of Arke is one of ours with the glass of the panels, which hears of every
+  move and goes along within it. Mica or Acrylic of that window is off meanwhile, and comes back when the glass goes: when it is switched off, Smooth ends or
+  crashes, and while Windows animates the window. With *Pure black* or a solid background in Arke nothing shines through, so there is no glass then.
+- **Our own version of Arke** (a separate project, under AGPL-3.0) has the glass inside its own windows: the finished picture of the glass (`Liquid::sheet_of`) is a
+  layer right under what Arke draws, so it goes with the window in everything. It says so on its windows (`ArkeSeeThrough`), and Smooth only tells it the accent
+  colour (`SmoothAccent`). See `platform/arke.rs` and `shell/pane.rs`.
 - **Updates** come from the releases of this version, and are installed with a click.
 - **Its name** is Smooth Glass wherever people see it (`APP`). The folder with the settings and the entry among what starts with Windows are still called Smooth
   (`KEPT`), as are the program file and the sentences in the languages.
@@ -132,6 +142,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | Tray icons that nobody sent again | `core/tray_kept.rs`, `platform/tray_missed.rs`; `keep`, `from_last_run` and `take_in` in `platform/tray.rs`; `probe missed` prints what Explorer has |
 | Whose cover it is | `core/covers.rs` |
 | Arke and Explorer | `core/folders.rs`, `platform/folders.rs` |
+| Getting Arke, and its colour | `core/arke.rs`, `platform/arke.rs` |
+| The glass behind Arke | `shell/pane.rs`, `platform/behind.rs` (`below`), `Panel::room` in `compose/liquid.rs` |
 | Who finds files for Start | `core/finding.rs`, `platform/files.rs`, `platform/ask.rs` |
 | Graphics card | `platform/gpu.rs` |
 | Do not disturb | `platform/quiet.rs` |

@@ -44,11 +44,11 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::KEPT)
 }
 
-/// The file name of the program that started this one, in small letters. `None` if that is gone.
-pub fn starter() -> Option<String> {
+/// Every program that runs: its number, that of the one that started it, and its file name in small letters.
+pub fn processes() -> Vec<(u32, u32, String)> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     unsafe {
-        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![] };
         let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut all = vec![];
         let mut more = Process32FirstW(s, &mut e).is_ok();
@@ -58,10 +58,14 @@ pub fn starter() -> Option<String> {
             more = Process32NextW(s, &mut e).is_ok();
         }
         let _ = CloseHandle(s);
-        let me = std::process::id();
-        let parent = all.iter().find(|p| p.0 == me)?.1;
-        all.into_iter().find(|p| p.0 == parent).map(|p| p.2)
+        all
     }
+}
+/// The file name of the program that started this one, in small letters. `None` if that is gone.
+pub fn starter() -> Option<String> {
+    let (me, all) = (std::process::id(), processes());
+    let parent = all.iter().find(|p| p.0 == me)?.1;
+    all.into_iter().find(|p| p.0 == parent).map(|p| p.2)
 }
 
 /// When a program was started, in the time of Windows; zero if that may not be known.

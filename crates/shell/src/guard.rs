@@ -53,6 +53,8 @@ pub fn watch(pid: u32) {
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         taskbar::restore();
+        // Nothing is behind the windows of Arke any more.
+        smooth_platform::arke::own_backdrop();
     }
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);

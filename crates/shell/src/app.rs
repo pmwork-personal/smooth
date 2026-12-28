@@ -76,6 +76,8 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    /// Arke may take on our colour now.
+    Arke,
     Agents,
     /// Is there a new version?
     Update,
@@ -172,6 +174,9 @@ pub struct App {
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
+    /// Our glass behind the windows of Arke, if it is wanted and there are any.
+    panes: Option<crate::pane::Panes>,
+    behind_arke: Option<crate::pane::Wish>,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -304,6 +309,8 @@ impl App {
             timers: vec![],
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
+            panes: None,
+            behind_arke: None,
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
@@ -375,6 +382,8 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        // Its colour may have waited for a window that was open when this ended.
+        a.after(Tick::Arke, 8000);
         if !a.run.trial && !a.run.hands_off {
             jobs::mend_folders(&a.link);
             if a.st.cfg.bar.phone {
@@ -740,6 +749,13 @@ impl App {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
                     jobs::towns(&self.link, &q);
+                }
+            }
+            Tick::Arke => {
+                let c = &self.st.cfg.arke;
+                let wanted = if c.colour { self.st.pal.accent.hex() } else { c.was.clone() };
+                if !wanted.is_empty() && !self.run.hands_off && !self.run.trial {
+                    jobs::arke_colour(&self.link, wanted);
                 }
             }
             Tick::Rescan => {
@@ -1170,6 +1186,42 @@ impl App {
                     self.say(tr("That did not work"), tr("Switch off “Open folders in Arke” in Arke"));
                 }
             }
+            Msg::ArkeFetched(v) => {
+                st.arke_comes = if v < 1.0 { Stage::Fetching(v) } else { Stage::Ready };
+                self.dirty |= topic::VIEW;
+            }
+            Msg::ArkeCame(done) => {
+                use smooth_platform::arke::Wrong;
+                self.st.arke = folders::arke();
+                self.st.arke_comes = match done {
+                    Ok(()) => Stage::Rest,
+                    Err(Wrong::Silence) => Stage::Failed(tr("It could not be fetched").into()),
+                    Err(Wrong::Unsigned) => Stage::Failed(tr("What arrived is not what was published").into()),
+                    Err(Wrong::Refused) => Stage::Failed(tr("Its installer did not finish").into()),
+                };
+                self.dirty |= topic::VIEW;
+                match done {
+                    Ok(()) => {
+                        self.set(|c| (c.general.folders, c.arke.colour) = (Manager::Arke, true));
+                        self.say(tr("Arke is here"), tr("Folders you open from here open in it"));
+                    }
+                    Err(_) => self.say("Arke", tr("That did not work")),
+                }
+            }
+            Msg::ArkeColour(asked, done) => {
+                use smooth_platform::arke::Colour;
+                let before = match done {
+                    // One of its windows is open, or it still works on files.
+                    Colour::Later => return self.after(Tick::Arke, 60_000),
+                    Colour::Changed(was) => Some(was),
+                    Colour::Nothing => None,
+                };
+                let mut left = false;
+                self.set(|c| left = c.arke.coloured(&asked, before));
+                if left {
+                    self.after(Tick::Arke, 300);
+                }
+            }
             Msg::StartOpens => self.say(tr("Copying your folders from Windows"), tr("Its Start opens for a moment")),
             Msg::StartPins(None) => {
                 self.say(tr("That did not work"), tr("Windows does not tell what is pinned"));
@@ -1358,9 +1410,30 @@ impl App {
             },
             reduced: !sys.animations,
         };
+        if self.st.pal.accent != accent {
+            self.later(Tick::Arke, 8000);
+        }
         self.st.pal = Palette::new(dark, accent);
+        self.glaze();
         // Two of its folders have a name of ours.
         self.st.sort_apps();
+    }
+    /// Glass behind the windows of Arke, or none.
+    fn glaze(&mut self) {
+        let c = &self.st.cfg.arke;
+        let glass = c.glass && !self.solid();
+        let on = (glass || c.colour) && !self.run.hands_off;
+        let windows: Vec<isize> = if on { self.st.wins.iter().filter(|w| of_arke(w)).map(|w| w.hwnd).collect() } else { vec![] };
+        let wish = (!windows.is_empty()).then_some(crate::pane::Wish { windows, accent: self.st.pal.accent, colour: self.st.cfg.arke.colour, glass });
+        if wish == self.behind_arke {
+            return;
+        }
+        self.behind_arke = wish.clone();
+        match (wish, &self.panes) {
+            (Some(w), Some(p)) => p.tell(w),
+            (Some(w), None) => self.panes = Some(crate::pane::Panes::new(w)),
+            (None, _) => self.panes = None,
+        }
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1603,8 +1676,15 @@ impl App {
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
         }
+        // Its colour waits until the last of its windows is closed.
+        let arke = |l: &[wins::Win]| l.iter().any(of_arke);
+        let closed = arke(&st.wins) && !arke(&list);
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if closed {
+            self.later(Tick::Arke, 5000);
+        }
+        self.glaze();
         self.activated();
         // So much of an open folder has started that it is none any more.
         let gone = |p: &Panel| matches!(&p.what, What::AppFolder(id) if !self.st.row_on(p.monitor).iter().any(|c| c.id() == id));
@@ -2434,6 +2514,12 @@ impl App {
         if now.general.folders != was.general.folders && now.general.folders == Manager::Explorer && !self.run.hands_off {
             jobs::give_back_folders(&self.link);
         }
+        if now.arke.glass != was.arke.glass || now.arke.colour != was.arke.colour || now.look.glass != was.look.glass {
+            self.glaze();
+        }
+        if now.arke.colour != was.arke.colour {
+            self.later(Tick::Arke, 300);
+        }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
         }
@@ -2498,6 +2584,7 @@ impl App {
         audio::stop_listening();
         keys::stop();
         tray::stop();
+        self.panes = None;
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
@@ -2535,6 +2622,10 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+/// A window of Arke, the file manager.
+fn of_arke(w: &wins::Win) -> bool {
+    w.exe.to_lowercase().ends_with(r"\arke.exe")
+}
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }

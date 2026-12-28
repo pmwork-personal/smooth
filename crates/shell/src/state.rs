@@ -324,6 +324,8 @@ pub enum Act {
     RestartExplorer,
     /// The Explorer of Windows, past whoever else opens folders.
     WindowsExplorer,
+    /// Fetch Arke and install it.
+    ArkeGet,
     /// Choose the notification icons of this screen, on its bar.
     TrayIcons(isize),
     /// Show the islands of this screen in the settings.
@@ -565,6 +567,8 @@ pub struct State {
     pub display: isize,
     pub claude_ready: bool,
     pub arke: os::folders::Arke,
+    /// How far it is on its way here.
+    pub arke_comes: Stage,
     /// Whether the one that finds files can be asked; `None` until it is known.
     pub finds: Option<bool>,
     pub autostart: bool,
@@ -665,6 +669,7 @@ impl State {
             display: 0,
             claude_ready: false,
             arke: Default::default(),
+            arke_comes: Stage::Rest,
             finds: None,
             autostart: false,
         }

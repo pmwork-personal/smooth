@@ -158,12 +158,15 @@ float3 bicubic(float2 uv, float lod) {
 float3 behind(float2 p, float r) {
     float2 uv = clamp(p, 0.5, size - 0.5) / size;
     if (r < 0.35) return backdrop.SampleLevel(samp, uv, 0).rgb;
-    float lod = clamp(log2(1 + r * 0.75), 0, 5);
+    float w, h, copies;
+    backdrop.GetDimensions(0, w, h, copies);
+    float last = copies - 1;
+    float lod = clamp(log2(1 + r * 0.75), 0, last);
     float l0 = floor(lod);
     float3 a = bicubic(uv, l0);
     if (lod - l0 < 0.02) return a;
     float3 first = l0 < 0.5 ? backdrop.SampleLevel(samp, uv, 0).rgb : a;
-    return lerp(first, bicubic(uv, min(l0 + 1, 5)), lod - l0);
+    return lerp(first, bicubic(uv, min(l0 + 1, last)), lod - l0);
 }
 float tone(float l) {
     float range = max(face_hi - face_lo, 0.001);

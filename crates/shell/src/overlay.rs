@@ -787,7 +787,7 @@ impl Overlay {
     fn pane(&mut self) {
         let (Some(l), Some(b)) = (&mut self.liquid, &self.behind) else { return };
         fn panel(s: &Surface, grown: bool, open: bool) -> LiquidPanel<'_> {
-            LiquidPanel { glass: &s.glass, grown, open, below: vec![], glides: false, drops: true, frosted: None, rides: false }
+            LiquidPanel { glass: &s.glass, grown, open, below: vec![], glides: false, drops: true, frosted: None, edge: None, rides: false, room: None }
         }
         let bars = self.bar.iter().map(|b| panel(&b.1, true, true));
         let pop = self.pop.iter().map(|s| panel(s, false, true));

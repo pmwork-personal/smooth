@@ -167,6 +167,33 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub arke: ArkeCfg,
+}
+
+/// What Smooth does for the look of Arke.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArkeCfg {
+    /// Give it our accent colour.
+    pub colour: bool,
+    /// The one it had before, to put back.
+    pub was: String,
+    /// Put our glass behind its windows.
+    pub glass: bool,
+}
+impl ArkeCfg {
+    /// Arke was to have the colour `asked`, and has it now; before that it was `before`, if it was another one. `true` if there is
+    /// something left to put back.
+    pub fn coloured(&mut self, asked: &str, before: Option<String>) -> bool {
+        if !self.colour && asked == self.was {
+            // Its own is back. What it gets from now on is not ours to change.
+            self.was.clear();
+        } else if let (Some(b), true) = (before, self.was.is_empty()) {
+            // Only the first one it had is its own.
+            self.was = b;
+        }
+        !self.colour && !self.was.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -638,6 +665,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            arke: section(&t, "arke"),
             ai: section(&t, "ai"),
         };
         c.repair();
@@ -698,6 +726,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn arke_gets_its_own_colour_back() {
+        let mut a = ArkeCfg { colour: true, ..Default::default() };
+        assert!(!a.coloured("#a78bfa", Some("#8e4ec6".into())));
+        // Another wallpaper, another accent: the first one is still the one to put back.
+        assert!(!a.coloured("#112233", Some("#a78bfa".into())) && !a.coloured("#112233", None));
+        a.colour = false;
+        // Late news from before it was switched off.
+        assert!(a.coloured("#112233", None) && a.was == "#8e4ec6");
+        assert!(!a.coloured("#8e4ec6", Some("#112233".into())) && a.was.is_empty());
+        // Switched off before the first news arrived.
+        assert!(a.coloured("#a78bfa", Some("arke".into())) && a.was == "arke");
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
