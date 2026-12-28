@@ -344,6 +344,10 @@ impl Glass {
     /// Without a shadow: what belongs to the bar.
     pub fn flat(&self) -> Result<()> {
         self.level.set(true);
+        self.unshaded()
+    }
+    /// Without a shadow, and nothing else about it changes.
+    pub fn unshaded(&self) -> Result<()> {
         self.shadow.SetIsVisible(false)
     }
     /// Somebody else draws the glass while it is this low: up to the first height it is all theirs, from the second on it is this one again,

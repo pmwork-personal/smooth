@@ -48,7 +48,7 @@ Three backdrops: *live* (blurred windows behind, from the host backdrop brush), 
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
 Dark glass is black glass: it darkens whatever is behind it, so that white text can be read there, and adds nothing of its own. Along
-its edge the colour behind shows with less taken from it, as light gathers in thick glass, but never whiter than it is. The line around it is lit from the top left. Pills and panels cast no shadow; only menus and tips do, which lie over other things.
+its edge the colour behind shows with less taken from it, as light gathers in thick glass, but never whiter than it is. The line around it is lit from the top left. Pills, panels and tips cast no shadow; only menus do, which lie over other things.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).

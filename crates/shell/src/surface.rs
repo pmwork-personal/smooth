@@ -1369,6 +1369,10 @@ impl Surface {
         if !matches!(what, What::Menu(_) | What::StartFolder(_) | What::Tip(_) | What::Carried(_)) {
             glass.flat()?;
         }
+        // A tip is so small that it would be more shadow than tip.
+        if matches!(what, What::Tip(_)) {
+            glass.unshaded()?;
+        }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, pours: false };
