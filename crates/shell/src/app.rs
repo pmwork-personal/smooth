@@ -2663,9 +2663,9 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
-/// A window of Arke, the file manager.
+/// A window of Arke, the file manager, or of our own version of it. There is another program with the name of that one.
 fn of_arke(w: &wins::Win) -> bool {
-    w.exe.to_lowercase().ends_with(r"\arke.exe")
+    w.exe.to_lowercase().ends_with(r"\arke.exe") || w.aumid.starts_with(smooth_core::folders::LENS)
 }
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)

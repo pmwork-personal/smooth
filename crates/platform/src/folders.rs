@@ -3,7 +3,7 @@
 //! Arke can make itself the program Windows opens folders with. Then a plain start of Explorer may lead to Arke as well, and if
 //! Arke is deleted, folders open nowhere. So Explorer has a way of its own here, and `mend` undoes what is left behind.
 use crate::{ask, util};
-use smooth_core::folders::{self as say, CLASS_ID, MARK};
+use smooth_core::folders::{self as say, EDITIONS, MARK};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::core::*;
@@ -20,8 +20,8 @@ const COMMANDS: [&str; 4] =
     [r"Folder\shell\open\command", r"Folder\shell\explore\command", r"Folder\shell\opennewwindow\command", r"CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command"];
 const DIRECT: &str = "DelegateExecute";
 const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
-/// The entry of its installer.
-const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1";
+/// The list of apps, with the entries of installers.
+const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 /// How long somebody waits for a folder before Explorer shows it.
 const ANSWER: Duration = Duration::from_secs(2);
@@ -128,8 +128,11 @@ fn accepts(h: HWND, request: &str) -> bool {
 
 /// Where Arke is.
 pub fn program() -> Option<PathBuf> {
-    let installed = |root| util::reg_text(root, ENTRY, "InstallLocation").filter(|p| !p.is_empty()).map(|p| Path::new(&p).join("arke.exe"));
-    [registered(CLASSES).map(PathBuf::from), installed(HKEY_CURRENT_USER), installed(HKEY_LOCAL_MACHINE)].into_iter().flatten().find(|p| p.is_file())
+    let installed = EDITIONS.iter().flat_map(|e| [(HKEY_CURRENT_USER, e), (HKEY_LOCAL_MACHINE, e)]).filter_map(|(root, e)| {
+        let dir = util::reg_text(root, &format!(r"{APPS}\{}", e.entry), "InstallLocation").filter(|p| !p.is_empty())?;
+        Some(Path::new(&dir).join(e.exe))
+    });
+    registered(CLASSES).map(PathBuf::from).into_iter().chain(installed).find(|p| p.is_file())
 }
 /// The Arke Windows opens folders with, whether it is still there or not.
 fn registered(classes: &str) -> Option<String> {
@@ -182,7 +185,7 @@ fn clear(classes: &str) {
             continue;
         }
         // The command goes last: it is what tells that the rest is Arke's.
-        if util::reg_text(HKEY_CURRENT_USER, &key, DIRECT).is_some_and(|v| v.is_empty() || v.eq_ignore_ascii_case(CLASS_ID)) {
+        if util::reg_text(HKEY_CURRENT_USER, &key, DIRECT).is_some_and(|v| v.is_empty() || EDITIONS.iter().any(|e| v.eq_ignore_ascii_case(e.class))) {
             util::reg_delete(HKEY_CURRENT_USER, &key, DIRECT);
         }
         util::reg_delete(HKEY_CURRENT_USER, &key, "");
@@ -241,14 +244,19 @@ mod tests {
 
     #[test]
     fn arke_goes_and_the_rest_stays() {
+        for e in &EDITIONS {
+            goes(&format!(r"C:\nowhere\{}", e.exe), e.class);
+        }
+    }
+    fn goes(exe: &str, class: &str) {
         let o = Own::new("clear");
-        let arke = r#""C:\nowhere\arke.exe""#;
+        let arke = format!("\"{exe}\"");
         for (k, args) in COMMANDS.iter().zip([r#""%1""#, r#""%1""#, r#"--new-window "%1""#, "--home"]) {
             o.put(k, "", &format!("{arke} {args}"));
-            o.put(k, DIRECT, if k.starts_with("CLSID") { "" } else { CLASS_ID });
+            o.put(k, DIRECT, if k.starts_with("CLSID") { "" } else { class });
         }
         o.put(r"Folder\shell\Other\command", "", r#""C:\other.exe" "%1""#);
-        assert_eq!(registered(&o.0).as_deref(), Some(r"C:\nowhere\arke.exe"));
+        assert_eq!(registered(&o.0).as_deref(), Some(exe));
         clear(&o.0);
         assert_eq!(registered(&o.0), None);
         assert_eq!(o.keys(r"Folder\shell"), ["Other"]);
