@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Not yet released
+
+### Better
+
+- A power plan that you change somewhere else shows in the quick settings at once, and a long list of plans scrolls.
+
+### Fixed
+
+- "Sleep" works on computers with Modern Standby. We could not try this one ourselves, so tell us if it still does nothing.
+- The power mode in the quick settings is the one Windows uses, and changing it works. It is only there for plans that have one.
+- A click on a notification can no longer open a search on another computer or a troubleshooter of Windows.
+
 ## 2026.12.3
 
 Glass that adjusts itself to your graphics card, for laptops above all.
