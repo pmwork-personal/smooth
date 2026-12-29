@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2026.12.3
+
+Glass that adjusts itself to your graphics card, for laptops above all.
+
+### New
+
+- If your graphics card cannot keep up, the glass becomes simpler by itself, so that Start and the panels should no longer stutter. A small chip
+  that shares its memory with the computer may go down to a plain blur, a separate graphics card keeps the glass effects. It was made for
+  laptops, but we have none to try it on, so tell us how it does on yours.
+- Settings → Appearance → Quality fixes the glass at *Best* or *Simple*, if you do not want to leave it to Smooth.
+- Settings → Appearance → Glass effects switches off the bending and the drops. What is behind is only blurred then.
+
+### Better
+
+- The glass is drawn once for each refresh of your screen, and only where something changed. While Start opens, that is about half the work for
+  the graphics card.
+- The glass stays with the edge of a panel that opens, even if the computer is busy.
+- Start and the panels have less to do while they open. New apps are looked for a moment later, and what has not changed is not painted again.
+- Smooth does less in the background, and less still while the screen is off.
+
+### Fixed
+
+- The icon of the NVIDIA settings beside the clock should now answer to clicks, also when it was there before Smooth started.
+
 ## 2026.12.2
 
 An important fix for your disk, all the other fixes of Smooth 0.6.1 by fursonek, and a file manager that goes with Smooth Glass.
