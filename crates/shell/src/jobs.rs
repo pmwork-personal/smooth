@@ -11,7 +11,7 @@ use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
-use smooth_platform::util::{data_dir, hwnd, thread, to_local};
+use smooth_platform::util::{background, data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -54,6 +54,8 @@ pub enum Msg {
     /// What is pinned in the Start of Windows, if it tells.
     StartPins(Option<StartPins>),
     Name(String, String),
+    /// The names of files that could not be written.
+    NotSaved(Vec<&'static str>),
     Recent(Vec<(String, String)>),
     Phone(Option<(smooth_core::phone::Phone, Vec<Option<Pixels>>)>),
     Files(String, Vec<os::files::Hit>),
@@ -154,7 +156,7 @@ pub struct Copied {
 pub fn clips(link: &Link) -> Sender<()> {
     let (tx, rx) = channel::<()>();
     let link = link.clone();
-    thread("clipboard", move || {
+    background("clipboard", move || {
         let mut sequence = 0;
         while rx.recv().is_ok() {
             // Of several in a row only the last is still there.
@@ -221,11 +223,39 @@ pub struct StatsAsk {
     pub top: Option<bool>,
 }
 
+/// Writes files, one after the other, so that the newest of each is what stays.
+pub struct Saver(Sender<(Files, Sender<()>)>);
+/// The names of files, and what goes into them.
+type Files = Vec<(&'static str, String)>;
+impl Saver {
+    pub fn new(link: &Link) -> Saver {
+        let (tx, rx) = channel::<(Files, Sender<()>)>();
+        let link = link.clone();
+        background("save", move || {
+            while let Ok((all, done)) = rx.recv() {
+                let bad: Vec<&'static str> = all.iter().filter(|(name, text)| smooth_core::store::write_atomic(&data_dir().join(name), text.as_bytes()).is_err()).map(|a| a.0).collect();
+                if !bad.is_empty() {
+                    link.send(Msg::NotSaved(bad));
+                }
+                let _ = done.send(());
+            }
+        });
+        Saver(tx)
+    }
+    /// `wait`: until they are written, and everything before them. Not for ever, as Windows does not wait that long either.
+    pub fn put(&self, all: Files, wait: bool) {
+        let (tx, rx) = channel();
+        if self.0.send((all, tx)).is_ok() && wait {
+            let _ = rx.recv_timeout(Duration::from_secs(4));
+        }
+    }
+}
+
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
-    thread("stats", move || {
+    background("stats", move || {
         let mut s = os::stats::Sampler::default();
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
@@ -249,7 +279,7 @@ static APPS: AtomicU64 = AtomicU64::new(0);
 pub fn apps(link: &Link) {
     let link = link.clone();
     let turn = APPS.fetch_add(1, SeqCst) + 1;
-    thread("apps", move || {
+    background("apps", move || {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
@@ -360,13 +390,19 @@ pub fn describe(link: &Link, exe: String) {
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
-    thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+    background("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
 /// What Phone Link has written down for Start, if it is there.
 pub fn phone(link: &Link) {
     let link = link.clone();
-    thread("phone", move || {
-        let seen = os::phone::card().and_then(|c| smooth_core::phone::parse(&c)).map(|mut p| {
+    background("phone", move || {
+        static LAST: Mutex<Option<Option<smooth_core::phone::Phone>>> = Mutex::new(None);
+        let seen = os::phone::card().and_then(|c| smooth_core::phone::parse(&c));
+        // Otherwise the whole panel would be painted again while it opens, just as it was.
+        if LAST.lock().is_ok_and(|mut l| l.replace(seen.clone()).is_some_and(|was| was == seen)) {
+            return;
+        }
+        let seen = seen.map(|mut p| {
             let pictures = std::mem::take(&mut p.images).iter().map(|b| os::image::decode(b, 128).ok()).collect();
             (p, pictures)
         });
@@ -375,7 +411,7 @@ pub fn phone(link: &Link) {
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+    background("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
 /// Bring Arke, as its maker publishes it. The user has asked for it.
@@ -471,19 +507,19 @@ pub fn weather(link: &Link, t: &Town) {
         t.lat, t.lon
     );
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    background("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
     let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    background("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
-    thread("calendars", move || {
+    background("calendars", move || {
         let today = Date::of(os::util::local_now());
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
@@ -512,7 +548,7 @@ pub fn github(link: &Link, user: &str) {
     }
     let url = format!("https://github.com/users/{user}/contributions");
     let link = link.clone();
-    thread("github", move || {
+    background("github", move || {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(feeds::contributions(&t)));
         }
@@ -548,7 +584,7 @@ fn t3_files() -> Option<Vec<PathBuf>> {
 }
 pub fn agents(link: &Link) {
     let link = link.clone();
-    thread("agents", move || {
+    background("agents", move || {
         let rows = os::agents::root().and_then(|r| os::agents::read(&r));
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
@@ -556,7 +592,7 @@ pub fn agents(link: &Link) {
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
-    thread("limits", move || {
+    background("limits", move || {
         let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
@@ -673,7 +709,7 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
     let link = link.clone();
-    thread("wallpaper", move || {
+    background("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
         let accent = smooth_core::color::accent(&small.rgba());
         let blurred = screens

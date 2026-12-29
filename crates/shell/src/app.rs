@@ -8,7 +8,7 @@ use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
-use smooth_compose::{Bitmap, Gfx};
+use smooth_compose::{pace, Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, Manager, MotionSpeed, MotionStyle, Seat, Theme};
@@ -16,7 +16,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
-use smooth_core::store::{self, KeptTimer};
+use smooth_core::store::{self, Card, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
@@ -56,6 +56,8 @@ pub enum Tick {
     /// Something the pill shows has run out.
     Pill,
     Windows,
+    /// Windows that are there already have other names now.
+    Titles,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -83,6 +85,8 @@ pub enum Tick {
     Hop,
     Switcher,
     Apps,
+    /// Look for new apps, if that was long ago.
+    Scan,
     Files,
     Towns,
     Rescan,
@@ -153,6 +157,7 @@ pub struct Services {
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    pub saver: jobs::Saver,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -247,6 +252,8 @@ pub struct App {
     pub popups: (HashSet<isize>, HashSet<String>),
     /// On which screens the bar could be seen when somebody last looked at what is behind it.
     in_sight: Vec<bool>,
+    renamed: HashSet<isize>,
+    card: Option<Card>,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
@@ -278,6 +285,17 @@ pub struct App {
 pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
+/// By which version of ours, and by which of its rules. With other rules it has to be found out again.
+const FOUND_BY: &str = concat!(env!("CARGO_PKG_VERSION"), "/2");
+/// What was found out about the graphics card in this run.
+fn card_now() -> Option<Card> {
+    pace::known().map(|(name, l)| Card { name, glass: l.name().into(), version: FOUND_BY.into() })
+}
+/// What is still true of the last run. A new version of ours may do better, so it looks again.
+fn card_known(c: Card) -> Option<pace::Known> {
+    let fits = c.version == FOUND_BY && pace::first().is_some_and(|n| n == c.name);
+    fits.then(|| pace::Level::from_name(&c.glass)).flatten().map(|l| (c.name, l))
+}
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
@@ -292,6 +310,7 @@ impl App {
         let host = win::host()?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
+        pace::know(card_known(store::load(&file("glass.json"))));
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
@@ -312,6 +331,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            saver: jobs::Saver::new(&link),
         };
         let mut a = App {
             gfx,
@@ -364,6 +384,8 @@ impl App {
             pointed: None,
             popups: Default::default(),
             in_sight: vec![],
+            renamed: Default::default(),
+            card: card_now(),
             starting: vec![],
             switch_all: vec![],
             recent: vec![],
@@ -508,13 +530,15 @@ impl App {
         self.leave();
     }
 
-    /// The windows under the bar, for the edge of its glass.
-    fn look_behind(&mut self) {
-        os::behind::heard();
+    /// The windows under the bar, for the edge of its glass. `anew`: they may have changed, and not only what is over them.
+    fn look_behind(&mut self, anew: bool) {
+        if anew {
+            os::behind::heard();
+        }
         let bends = self.visible && !self.game && !self.solid() && !self.wallpaper_glass();
         let mut all = vec![];
         for s in &mut self.screens {
-            all.extend(s.look_behind(bends));
+            all.extend(s.look_behind(bends, anew));
         }
         let post = || self.link.post(|()| Msg::Behind);
         let on = bends && self.screens.iter().any(|s| s.in_sight() && s.bends());
@@ -547,7 +571,7 @@ impl App {
         let seen: Vec<bool> = self.screens.iter().map(|s| s.in_sight()).collect();
         if changed || seen != self.in_sight {
             self.in_sight = seen;
-            self.look_behind();
+            self.look_behind(false);
         }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
@@ -590,6 +614,13 @@ impl App {
         self.tray_painted();
         self.check_focus();
         self.demand();
+        let card = card_now();
+        if card != self.card && !self.run.hands_off {
+            if let Some(c) = card.clone() {
+                util::thread("glass", move || drop(store::save(&file("glass.json"), &c)));
+            }
+        }
+        self.card = card;
         crate::uia::publish(self);
     }
 
@@ -729,7 +760,11 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
-                self.after(Tick::Look, 2000);
+                // One that came from elsewhere may not have told us.
+                self.look_behind(true);
+                if self.visible {
+                    self.after(Tick::Look, 2000);
+                }
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
@@ -754,6 +789,16 @@ impl App {
                 self.refresh_apps();
                 if let Some(ms) = self.apps_again.pop() {
                     self.after(Tick::Apps, ms);
+                }
+            }
+            Tick::Scan => self.refresh_apps(),
+            Tick::Titles => {
+                for h in std::mem::take(&mut self.renamed) {
+                    let name = wins::title(h);
+                    if let Some(w) = self.st.wins.iter_mut().find(|w| w.hwnd == h && !name.is_empty() && w.title != name) {
+                        w.title = name;
+                        self.dirty |= topic::TITLES;
+                    }
                 }
             }
             Tick::Files => {
@@ -803,6 +848,8 @@ impl App {
                     self.after(Tick::Github, 60 * 60_000);
                 }
             }
+            // Nobody sees them now. When somebody does, they are read at once.
+            Tick::Limits if !self.visible => {}
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.shows(Island::Ai) { 60_000 } else { 600_000 });
@@ -827,7 +874,7 @@ impl App {
             }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
-            Tick::Save => self.save(),
+            Tick::Save => self.save(false),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
@@ -916,6 +963,8 @@ impl App {
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
                 if on {
+                    self.after(Tick::Look, 0);
+                    self.after(Tick::Limits, 500);
                     self.after(Tick::Display, 1500);
                 }
             }
@@ -942,7 +991,7 @@ impl App {
             }
             Ev::Ending => {
                 self.screen_time();
-                self.save();
+                self.save(true);
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -956,6 +1005,14 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        const RENAMED: u32 = 6;
+        if code == RENAMED && self.st.wins.iter().any(|w| w.hwnd == h) {
+            // Some programs do this many times a second, to show that they work. Everything else about the window is looked at in a while.
+            self.renamed.insert(h);
+            self.after(Tick::Titles, 100);
+            self.after(Tick::Windows, 2000);
+            return;
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -1057,8 +1114,10 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
-                st.players = players;
-                self.dirty |= topic::PLAYERS;
+                if st.players != players {
+                    st.players = players;
+                    self.dirty |= topic::PLAYERS;
+                }
             }
             Msg::Track(t) => {
                 let new = t.as_ref().and_then(|t| t.cover.clone());
@@ -1102,7 +1161,7 @@ impl App {
                 }
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if st.screens != v && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
                 }
@@ -1119,7 +1178,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
-            Msg::Behind => self.look_behind(),
+            Msg::Behind => self.look_behind(true),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1312,9 +1371,12 @@ impl App {
                 st.phone = seen.map(|(p, v)| (p, made(v)));
                 self.dirty |= topic::VIEW;
             }
+            Msg::NotSaved(names) => self.not_saved(&names),
             Msg::Recent(v) => {
-                st.recent = v;
-                self.dirty |= topic::SEARCH;
+                if st.recent != v {
+                    st.recent = v;
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
@@ -1702,8 +1764,11 @@ impl App {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
-        if tasks != st.tasks || list != st.wins {
+        let same = |a: &wins::Win, b: &wins::Win| (a.hwnd, &a.aumid, &a.exe, a.minimized, a.monitor) == (b.hwnd, &b.aumid, &b.exe, b.minimized, b.monitor);
+        if tasks != st.tasks || list.len() != st.wins.len() || !list.iter().zip(&st.wins).all(|(a, b)| same(a, b)) {
             self.dirty |= topic::APPS;
+        } else if list != st.wins {
+            self.dirty |= topic::TITLES;
         }
         // Its colour waits until the last of its windows is closed.
         let arke = |l: &[wins::Win]| l.iter().any(of_arke);
@@ -1714,6 +1779,7 @@ impl App {
             self.later(Tick::Arke, 5000);
         }
         self.glaze();
+        self.look_behind(true);
         self.recent.retain(|h| wins::exists(*h));
         self.activated();
         // So much of an open folder has started that it is none any more.
@@ -2031,7 +2097,8 @@ impl App {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
-                self.refresh_apps();
+                // Not while it opens: that takes a processor for up to a second, and the list there is will do until then.
+                self.after(Tick::Scan, 800);
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
@@ -2098,7 +2165,8 @@ impl App {
         self.soft = false;
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
-        self.later(Tick::Trim, 5000);
+        // Whoever opened a panel often opens the next one soon, and that is faster with everything still there.
+        self.later(Tick::Trim, 120_000);
         if back {
             self.hand_back();
         }
@@ -2592,30 +2660,33 @@ impl App {
         self.dirty = topic::ALL;
     }
 
-    pub fn save(&mut self) {
+    /// Have what is not written yet written down. That goes on somewhere else, as a busy disk takes its time. `wait`: until it is done.
+    pub fn save(&mut self, wait: bool) {
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
-        let mut ok = true;
-        if u.config {
-            ok &= st.cfg.save(&file("config.toml")).is_ok();
-        }
-        if u.todos {
-            ok &= store::save(&file("todos.json"), &st.todos).is_ok();
-        }
-        if u.own {
-            ok &= store::save(&file("events.json"), &st.own).is_ok();
-        }
-        if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
-        }
-        if u.screen {
-            ok &= store::save(&file("screen.json"), &st.screen).is_ok();
-        }
-        if !ok {
-            // The disk may be full or busy; what is not written yet is not forgotten.
-            self.unsaved = u;
-            self.later(Tick::Save, 30_000);
-        }
+        let mut all = vec![];
+        let mut add = |on: bool, name: &'static str, text: &dyn Fn() -> std::io::Result<String>| {
+            if on {
+                all.extend(text().ok().map(|t| (name, t)));
+            }
+        };
+        add(u.config, "config.toml", &|| st.cfg.text());
+        add(u.todos, "todos.json", &|| store::text(&st.todos));
+        add(u.own, "events.json", &|| store::text(&st.own));
+        add(u.stash, "stash.json", &|| store::text(&st.stash));
+        add(u.screen, "screen.json", &|| store::text(&st.screen));
+        self.to.saver.put(all, wait);
+    }
+    /// These could not be written. The disk may be full or busy; what is not written yet is not forgotten.
+    fn not_saved(&mut self, names: &[&str]) {
+        let is = |n: &str| names.contains(&n);
+        let u = &mut self.unsaved;
+        u.config |= is("config.toml");
+        u.todos |= is("todos.json");
+        u.own |= is("events.json");
+        u.stash |= is("stash.json");
+        u.screen |= is("screen.json");
+        self.after(Tick::Save, 30_000);
     }
 
     pub fn quit(&mut self) {
@@ -2623,7 +2694,7 @@ impl App {
     }
     fn leave(&mut self) {
         self.screen_time();
-        self.save();
+        self.save(true);
         audio::stop_listening();
         keys::stop();
         tray::stop();

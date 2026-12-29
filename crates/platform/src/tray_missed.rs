@@ -16,6 +16,8 @@ pub struct Found {
     pub hwnd: isize,
     /// All windows of the program.
     pub windows: Vec<isize>,
+    /// The name of the program's file, in small letters.
+    pub file: String,
     pub uid: u32,
     pub guid: u128,
     pub tip: String,
@@ -105,7 +107,7 @@ pub fn search() -> Vec<Found> {
                     continue;
                 }
                 let image = reg_bytes(HKEY_CURRENT_USER, &at, "IconSnapshot").and_then(|b| image::decode(&b, 64).ok());
-                out.push(Found { hwnd: *w, windows: own.clone(), uid, guid: g, tip: reg_text(HKEY_CURRENT_USER, &at, "InitialTooltip").unwrap_or_default(), image });
+                out.push(Found { hwnd: *w, windows: own.clone(), file: file.to_string(), uid, guid: g, tip: reg_text(HKEY_CURRENT_USER, &at, "InitialTooltip").unwrap_or_default(), image });
             }
         }
     }

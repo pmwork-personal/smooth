@@ -85,6 +85,14 @@ impl Gfx {
             Ok(Rc::new(Gfx { compositor, older, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
         }
     }
+    /// Hand what was changed to the compositor right now, and not when this thread has nothing else to do. Returns when movements that begin with it
+    /// set out, which is with its next picture, or `None` if all of it has to wait.
+    pub fn send(&self) -> Option<std::time::Instant> {
+        let d = self.older.as_ref()?;
+        unsafe { d.Commit() }.ok()?;
+        let now = std::time::Instant::now();
+        Some(crate::pace::Beat::now().map_or(now, |b| b.after(now)))
+    }
     /// Only what is needed to measure text.
     pub fn fonts() -> Result<Shared> {
         unsafe { Shared::new(&D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?) }

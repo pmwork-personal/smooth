@@ -48,7 +48,11 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
 }
 
 pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
-    write_atomic(path, serde_json::to_string_pretty(value)?.as_bytes())
+    write_atomic(path, text(value)?.as_bytes())
+}
+/// How it is written down.
+pub fn text<T: Serialize>(value: &T) -> std::io::Result<String> {
+    Ok(serde_json::to_string_pretty(value)?)
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -69,6 +73,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
     }
     std::fs::rename(&tmp, path)
+}
+
+/// What glass a graphics card can do, as it was found out while it was used.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Card {
+    pub name: String,
+    pub glass: String,
+    /// The version of ours that found it out.
+    pub version: String,
 }
 
 /// A timer that outlives a restart of the program.

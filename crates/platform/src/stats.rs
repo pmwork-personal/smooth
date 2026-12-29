@@ -51,6 +51,8 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     gpu: Option<crate::gpu::Meter>,
+    /// When we looked for a card.
+    gpu_at: Option<Instant>,
     top_at: Option<Instant>,
 }
 
@@ -65,6 +67,9 @@ fn cpu_times() -> (u64, u64) {
     // Kernel time includes idle time.
     (ft(i), ft(k) + ft(u))
 }
+
+/// Looking for a graphics card takes long, and may wake one that sleeps. If there is none, so long after that again.
+const AGAIN: Duration = Duration::from_secs(30);
 
 impl Sampler {
     /// `gpu`: look at the graphics card too. That takes longer than all the rest.
@@ -85,15 +90,20 @@ impl Sampler {
             (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
         }
         self.net = Some((rx, tx, now));
-        if self.gpu.is_none() && gpu {
+        if self.gpu.is_none() && gpu && self.gpu_at.is_none_or(|t| t.elapsed() > AGAIN) {
             self.gpu = crate::gpu::Meter::new();
+            self.gpu_at = Some(now);
         } else if !gpu {
-            self.gpu = None;
+            (self.gpu, self.gpu_at) = (None, None);
         }
-        let card = self.gpu.as_ref().and_then(|g| g.read());
-        if card.is_none() {
-            self.gpu = None;
-        }
+        let card = match self.gpu.as_ref().map(|g| g.read()) {
+            Some(Ok(card)) => card,
+            Some(Err(_)) => {
+                self.gpu = None;
+                None
+            }
+            None => None,
+        };
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);

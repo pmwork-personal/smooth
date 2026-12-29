@@ -213,6 +213,9 @@ pub struct Glass {
     bare: Cell<Option<(f32, f32)>>,
     /// The glass itself, without what is on it.
     look: ContainerVisual,
+    /// Of that, what the compositor has to blur, below the tint and above it. See `cover`.
+    made: [ContainerVisual; 2],
+    covered: Cell<bool>,
     /// Everything but the shadow.
     things: ContainerVisual,
     /// The clear edge with the picture of the bar, and with that of the panel.
@@ -280,13 +283,16 @@ impl Glass {
         clear.StartAnimation(h!("Size"), &size)?;
         let look = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&look)?;
-        look.Children()?.InsertAtTop(&clear)?;
+        let made = [c.CreateContainerVisual()?, c.CreateContainerVisual()?];
+        look.Children()?.InsertAtTop(&made[0])?;
+        made[0].Children()?.InsertAtTop(&clear)?;
         let (backdrop, panel, tint, edge) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &panel, &tint, &edge] {
+        for (v, to) in [(&backdrop, &made[0]), (&panel, &made[0]), (&tint, &look), (&edge, &made[1])] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
-            look.Children()?.InsertAtTop(v)?;
+            to.Children()?.InsertAtTop(v)?;
         }
+        look.Children()?.InsertAtTop(&made[1])?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -335,6 +341,8 @@ impl Glass {
             level: Cell::new(false),
             bare: Cell::new(None),
             look,
+            made,
+            covered: Cell::new(false),
             things,
             edges: RefCell::new(vec![]),
             high: Cell::new(0.0),
@@ -366,6 +374,18 @@ impl Glass {
             }
         }
         Ok(())
+    }
+    /// The glass of somebody else lies over all of this one, and nothing shines through that. So the compositor need not blur anything for it. The
+    /// tint stays: while the two move there may be a pixel between their edges.
+    pub fn cover(&self, on: bool) {
+        if self.covered.replace(on) != on {
+            for v in &self.made {
+                let _ = v.SetIsVisible(!on);
+            }
+            if let Some(f) = &*self.frost.borrow() {
+                let _ = f.SetIsVisible(!on);
+            }
+        }
     }
     /// Lay the glass of somebody else under what is on this one.
     pub(crate) fn lay(&self, v: &SpriteVisual) -> Result<()> {
@@ -548,7 +568,7 @@ impl Glass {
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
-            f.SetIsVisible(live)?;
+            f.SetIsVisible(live && !self.covered.get())?;
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
@@ -737,6 +757,15 @@ impl Glass {
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], Some([wide, tall, wide, tall, round][i]), now)?;
         }
         Ok(())
+    }
+    /// It was told to move after this moment.
+    pub fn set_out(&self, from: Instant) -> bool {
+        self.values.borrow().iter().any(|a| a.since(from))
+    }
+    /// What it was told since `from` goes to the compositor only now. Whoever draws along with it has to count from there.
+    pub fn sent(&self, from: Instant, now: Instant) {
+        self.values.borrow_mut().iter_mut().for_each(|a| a.sent(from, now));
+        self.swell.borrow_mut().sent(from, now);
     }
     /// Put what has arrived where it belongs once more. A spring that runs while the screen is off can get
     /// stuck on its way, and nothing tells.

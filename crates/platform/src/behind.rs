@@ -150,12 +150,19 @@ pub fn follow(windows: Option<&[isize]>, post: impl FnOnce() -> Post<()>) {
 }
 
 fn start(post: Post<()>) {
-    unsafe extern "system" fn hook(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    unsafe extern "system" fn hook(_: HWINEVENTHOOK, what: u32, h: HWND, obj: i32, child: i32, thread: u32, _: u32) {
         // The order of the windows is told of the desktop.
         if obj != OBJID_WINDOW.0 && obj != OBJID_CLIENT.0 || child != 0 || h.is_invalid() {
             return;
         }
+        if obj == OBJID_CLIENT.0 && h != unsafe { GetDesktopWindow() } {
+            return;
+        }
         let top = unsafe { GetAncestor(h, GA_ROOT) };
+        if what == EVENT_OBJECT_DESTROY && top.is_invalid() && !WANTED.lock().unwrap().as_ref().is_some_and(|w| w.contains(&thread)) {
+            // Of what is gone nobody can tell any more whether it was a window or a button in one. Under the glass there are only some programs.
+            return;
+        }
         if obj == OBJID_WINDOW.0 && !top.is_invalid() && top != h {
             return;
         }

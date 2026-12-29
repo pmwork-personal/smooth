@@ -9,11 +9,12 @@
 use crate::behind::{top_left, Behind};
 use crate::gfx::Gfx;
 use crate::glass::Glass;
+use crate::pace::{self, Beat, Governor, Level, Meter};
 use smooth_motion::Animated;
 use smooth_shapes::{rect, Rect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -107,6 +108,8 @@ const PANE: Material = Material { refraction: 34.0, depth: 20.0, blur: (25.0, 0.
 const WHITE: f32 = 0.63;
 /// As many levels as the most blur needs: with seven, 80 pixels.
 const SOFT: u32 = 7;
+/// So many pixels a panel is drawn beyond its edge. The compositor cuts it off there, and while it moves it may be a little ahead.
+const BEYOND: f32 = 4.0;
 /// How far a panel may swing over its place, in units.
 const SWINGS: f32 = 30.0;
 /// The drop itself, clear.
@@ -156,7 +159,9 @@ struct Frame {
     rest_power: f32,
     meld: f32,
     rest_magnify: f32,
-    end: [f32; 3],
+    coarse: f32,
+    over: f32,
+    end: f32,
     rims: [f32; 4],
 }
 /// How far the corners reach along each side, and the power of their curve: 2 is a circle.
@@ -278,11 +283,13 @@ impl Aim {
 const CALM: f32 = 0.25;
 /// How slowly it calms down: after so many seconds a good third of the stir is left.
 const SETTLES: f32 = 1.10;
+/// Less than this is no stir any more: it would move what is seen in the drop by a third of a pixel at most.
+const STILL: f32 = 0.02;
 /// How stirred up a drop is, from 0 to 1, that goes `speed` units a second now. It is at once, and calms down slowly.
 fn stirred(was: f32, speed: f32, dt: f32) -> f32 {
     let to = ((speed.abs() - 12.0) / 220.0).clamp(0.0, 1.0);
     let now = to + (was - to) * (-dt / if to > was { 0.02 } else { SETTLES }).exp();
-    if to == 0.0 && now < 0.01 {
+    if to == 0.0 && now < STILL {
         0.0
     } else {
         now
@@ -419,6 +426,7 @@ fn pull(far: f32, wide: f32) -> (f32, f32, f32, f32) {
     (0.34 + 0.66 * ramp(4.0, half + 2.0, far) - close * 0.35 / (ROUND / 2.0), drawn, close * 0.65, 3.0 + 17.0 * (1.0 - ramp(from, to, far)))
 }
 /// One of the drops as it is drawn.
+#[derive(Clone)]
 struct Bead {
     r: Rect,
     corners: Corners,
@@ -448,6 +456,14 @@ impl Bead {
             rim: (0.0, 1.0),
             stir: d.stir,
         }
+    }
+    /// Nobody could tell these two apart: nothing is off by more than a small part of a pixel, or of a step in brightness.
+    fn like(&self, o: &Bead) -> bool {
+        let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+        let (a, b) = (self.r, o.r);
+        let place = [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h), (self.corners.0[0], o.corners.0[0]), (self.corners.0[1], o.corners.0[1])];
+        let light = [(self.there, o.there), (self.seen, o.seen), (self.glow, o.glow), (self.light, o.light)];
+        place.iter().all(|p| near(p.0, p.1, 0.04)) && light.iter().all(|p| near(p.0, p.1, 0.003)) && near(self.magnify, o.magnify, 0.0005) && near(self.stir, o.stir, 0.008)
     }
     /// The clear glass, and what is in it. The calmer, the less it bends, and the nearer to the edge.
     fn numbers(&self, k: f32) -> (Numbers, Numbers) {
@@ -485,6 +501,7 @@ struct Wish {
     /// Nobody looks. What comes now is empty.
     rests: bool,
     quit: bool,
+    level: Option<Level>,
 }
 
 /// A pill, the part of the lower sheet it shows and the lane that is on, and the picture of what is on it.
@@ -530,6 +547,10 @@ struct Fresh {
     rides: bool,
     chain: IDXGISwapChain1,
     at: Rect,
+    /// The picture of the windows is half as large.
+    coarse: bool,
+    /// The compositor cuts it to its shape. Somebody else who shows the sheet may not.
+    cut: bool,
 }
 /// How glass bends and blurs, if not as a panel does. All in units of the interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -566,6 +587,8 @@ pub struct Panel<'a> {
 }
 pub struct Liquid {
     wish: Arc<Mutex<Wish>>,
+    /// What the thread has found out this card can do.
+    level: Arc<AtomicU8>,
     wake: isize,
     alive: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -594,7 +617,7 @@ pub struct Liquid {
 }
 
 /// The small programs for the graphics card.
-const PARTS: [&str; 9] = ["vs", "scene", "scene_on", "half_size", "glass", "below", "copy", "larger", "cut"];
+const PARTS: [&str; 10] = ["vs", "scene", "scene_on", "half_size", "glass", "glass_light", "below", "copy", "larger", "cut"];
 /// One of them, translated once for all glass there will be: that takes a third of a second for all of them.
 fn code(name: &str) -> Result<Arc<Vec<u8>>> {
     static CODE: [Mutex<Option<Arc<Vec<u8>>>>; PARTS.len()] = [const { Mutex::new(None) }; PARTS.len()];
@@ -688,8 +711,9 @@ fn sheet(dev: &ID3D11Device, c: &Compositor, w: u32, h: u32) -> Result<(IDXGISwa
 
 impl Liquid {
     /// `root`: the tree of the window, of `size` pixels, and `bars` the part of it with the pills. `top`: the bar is at the upper edge. `white`: see `util::white`.
+    /// `want`: how much it may cost, or `None` to have that found out.
     #[allow(clippy::too_many_arguments)]
-    pub fn new(gfx: &Rc<Gfx>, behind: &Behind, root: &ContainerVisual, bars: &ContainerVisual, size: (f32, f32), top: bool, scale: f32, white: f32) -> Result<Liquid> {
+    pub fn new(gfx: &Rc<Gfx>, behind: &Behind, root: &ContainerVisual, bars: &ContainerVisual, size: (f32, f32), top: bool, scale: f32, white: f32, want: Option<Level>) -> Result<Liquid> {
         let c = &gfx.compositor;
         let (w, h) = (size.0, (HIGH * scale).ceil().min(size.1));
         let y = if top { 0.0 } else { size.1 - h };
@@ -735,15 +759,18 @@ impl Liquid {
             let items = [(&sources[0].0, DirectXPixelFormat::R16G16B16A16Float), (&sources[1].0, DirectXPixelFormat::B8G8R8A8UIntNormalized)];
             let items: Vec<_> = items.into_iter().map(|(v, f)| Ok((GraphicsCaptureItem::CreateFromVisual(v)?, f))).collect::<Result<_>>()?;
             let wake = CreateEventW(None, false, true, None)?;
-            let wish = Arc::new(Mutex::new(Wish { pills: vec![], panes: vec![], drop: None, rest: None, within: None, gone: false, accent: [1.0; 4], light: false, rests: false, quit: false }));
+            let wish =
+                Arc::new(Mutex::new(Wish { pills: vec![], panes: vec![], drop: None, rest: None, within: None, gone: false, accent: [1.0; 4], light: false, rests: false, quit: false, level: want }));
             let alive = Arc::new(AtomicBool::new(true));
             let fresh = Arc::new(Mutex::new(vec![]));
             let hand = Hand((dev.clone(), dc, vec![lower, upper], items, wake));
-            let (told, on, more) = (wish.clone(), alive.clone(), fresh.clone());
+            let (name, shares) = pace::card(&dev);
+            let level = Arc::new(AtomicU8::new(want.unwrap_or_else(|| pace::begin(&name, shares, pace::known().as_ref())) as u8));
+            let (told, on, more, at) = (wish.clone(), alive.clone(), fresh.clone(), level.clone());
             let thread = std::thread::Builder::new().name("liquid".into()).spawn(move || {
                 let (dev, dc, chains, items, wake) = hand.open();
                 let _ = RoInitialize(RO_INIT_MULTITHREADED);
-                let made = Drawer::new(dev, dc, chains, (w, h), y, scale, white).and_then(|d| run(d, &items, wake, &told, &more));
+                let made = Drawer::new(dev, dc, chains, (w, h), y, scale, white).and_then(|d| run(d, &items, wake, &told, &more, &at));
                 if let Err(e) = made {
                     if std::env::var_os("SMOOTH_TEST").is_some() {
                         eprintln!("liquid: {e}");
@@ -756,6 +783,7 @@ impl Liquid {
             root.Children()?.InsertAbove(&drop, bars)?;
             Ok(Liquid {
                 wish,
+                level,
                 wake: wake.0 as isize,
                 alive,
                 thread: Some(thread),
@@ -781,6 +809,16 @@ impl Liquid {
     /// It gave up, because the graphics card went away.
     pub fn dead(&self) -> bool {
         !self.alive.load(Relaxed)
+    }
+    /// How well it is drawn. `Plain`: this card cannot keep up, so somebody else had better do it.
+    pub fn level(&self) -> Level {
+        from_u8(self.level.load(Relaxed))
+    }
+    /// How much it may cost, or `None` to have that found out.
+    pub fn limit(&self, to: Option<Level>) {
+        if self.wish.lock().is_ok_and(|w| w.level != to) {
+            self.tell(|w| w.level = to);
+        }
     }
     fn tell(&self, f: impl FnOnce(&mut Wish)) {
         if let Ok(mut w) = self.wish.lock() {
@@ -821,7 +859,9 @@ impl Liquid {
         }
         let moves = all.iter().filter(|p| p.2).map(|(g, ..)| (g.moves(), lane(&self.pills, Some(g)).unwrap_or(0))).map(|((shape, anchor, swell), lane)| (shape, anchor, swell, lane)).collect();
         let rest = self.rest.as_ref().and_then(|(root, at)| Some((Self::carries(all.iter().map(|p| p.0).find(|g| g.root == *root)?), *at)));
-        self.tell(|w| (w.pills, w.rest) = (moves, rest));
+        if self.wish.lock().is_ok_and(|w| (&w.pills, &w.rest) != (&moves, &rest)) {
+            self.tell(|w| (w.pills, w.rest) = (moves, rest));
+        }
         Ok(())
     }
     fn carries(g: &Glass) -> Moves {
@@ -835,6 +875,10 @@ impl Liquid {
             self.rest = now;
             self.tell(|w| w.rest = to.map(|(g, at)| (Self::carries(g), at)));
         }
+    }
+    /// There is a panel whose sheet is still empty.
+    pub fn waits(&self) -> bool {
+        self.panes.iter().any(|p| !p.out.drawn.load(Relaxed))
     }
     /// Whether there is any panel.
     pub fn has_panes(&self) -> bool {
@@ -863,6 +907,9 @@ impl Liquid {
         let (stay, go): (Vec<Pane>, Vec<Pane>) = std::mem::take(&mut self.panes).into_iter().partition(stays);
         self.panes = stay;
         for p in &go {
+            if let Some(a) = all.iter().find(|a| a.glass.root == p.root) {
+                a.glass.cover(false);
+            }
             let _ = p.sheet.Parent().and_then(|v| v.Children()?.Remove(&p.sheet));
             let _ = self.hidden.Children().and_then(|k| k.Remove(&p.source));
             if let Some(u) = &p.under {
@@ -905,9 +952,15 @@ impl Liquid {
                 self.panes.push(pane);
             }
         }
+        // Once there is something on its sheet, nobody sees what is under that.
+        for p in &self.panes {
+            if let Some(a) = all.iter().find(|a| a.glass.root == p.root) {
+                a.glass.cover(p.out.drawn.load(Relaxed));
+            }
+        }
         let moves: Vec<_> =
             self.panes.iter().filter_map(|p| Some((p.id, all.iter().find(|a| a.glass.root == p.root)?.glass.moves()))).map(|(id, (shape, anchor, swell))| (id, (shape, anchor, swell, 0))).collect();
-        if !go.is_empty() || !moves.is_empty() {
+        if self.wish.lock().is_ok_and(|w| w.panes != moves) {
             self.tell(|w| w.panes = moves);
         }
         Ok(())
@@ -926,9 +979,13 @@ impl Liquid {
             live.StartAnimation(h!("SourceOffset"), &along(a.glass, k, false)?)?;
         }
         live.SetSourceSize(size)?;
+        // Everything behind a panel is blurred anyway, but for its edge.
+        let coarse = self.level() != Level::Full;
         let source = c.CreateSpriteVisual()?;
-        source.SetSize(size)?;
-        source.SetBrush(&c.CreateSurfaceBrushWithSurface(&live)?)?;
+        source.SetSize(if coarse { Vector2 { X: (at.w / 2.0).floor(), Y: (at.h / 2.0).floor() } } else { size })?;
+        let b = c.CreateSurfaceBrushWithSurface(&live)?;
+        b.SetStretch(CompositionStretch::Fill)?;
+        source.SetBrush(&b)?;
         self.hidden.Children()?.InsertAtTop(&source)?;
         let under = if a.below.is_empty() {
             None
@@ -983,6 +1040,8 @@ impl Liquid {
                 rides: a.rides,
                 chain,
                 at,
+                coarse,
+                cut: a.room.is_none(),
             }));
         }
         Ok(Pane { id: self.count, root: a.glass.root.clone(), sheet, source, below: a.below.clone(), under, upper, at, rides: a.rides, out })
@@ -1050,7 +1109,10 @@ impl Liquid {
     }
     /// The colour of its light, and whether the glass is white.
     pub fn dress(&self, c: smooth_shapes::color::Color, light: bool) {
-        self.tell(|w| (w.accent, w.light) = ([c.r, c.g, c.b, 1.0], light));
+        let accent = [c.r, c.g, c.b, 1.0];
+        if self.wish.lock().is_ok_and(|w| (w.accent, w.light) != (accent, light)) {
+            self.tell(|w| (w.accent, w.light) = (accent, light));
+        }
     }
     /// Nobody sees the bar: then it takes no pictures of anything.
     pub fn wake(&mut self, on: bool) {
@@ -1072,7 +1134,8 @@ impl std::ops::Drop for Liquid {
         unsafe {
             let _ = CloseHandle(HANDLE(self.wake as _));
         }
-        for v in self.pills.iter().map(|p| &p.sheet).chain(self.panes.iter().map(|p| &p.sheet)).chain([&self.drop]) {
+        let drops = self.panes.iter().filter_map(|p| Some(&p.upper.as_ref()?.0));
+        for v in self.pills.iter().map(|p| &p.sheet).chain(self.panes.iter().map(|p| &p.sheet)).chain(drops).chain([&self.drop]) {
             let _ = v.Parent().and_then(|p| p.Children()?.Remove(v));
         }
         let _ = self.hidden.Parent().and_then(|p| p.Children()?.Remove(&self.hidden));
@@ -1084,6 +1147,8 @@ struct Live {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
     event: HANDLE,
+    /// The newest one, as long as nobody needed it.
+    last: RefCell<Option<Direct3D11CaptureFrame>>,
 }
 impl Live {
     fn new(dev: &ID3D11Device, item: &GraphicsCaptureItem, format: DirectXPixelFormat) -> Result<Live> {
@@ -1097,23 +1162,28 @@ impl Live {
             // Otherwise it comes sixty times a second at most.
             let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000 });
             session.StartCapture()?;
-            Ok(Live { pool, session, event })
+            Ok(Live { pool, session, event, last: RefCell::new(None) })
         }
     }
     fn skip(&self) {
+        let _ = self.last.take().map(|f| f.Close());
         while let Ok(f) = self.pool.TryGetNextFrame() {
             let _ = f.Close();
         }
     }
-    /// Put the newest one there. Whether there was any.
-    fn take(&self, dc: &ID3D11DeviceContext, to: &ID3D11Texture2D) -> Result<bool> {
-        let mut last = None;
+    /// Keep the newest one for later, without a copy.
+    fn keep(&self) -> Result<()> {
         while let Ok(f) = self.pool.TryGetNextFrame() {
-            if let Some(old) = last.replace(f) {
+            if let Some(old) = self.last.replace(Some(f)) {
                 old.Close()?;
             }
         }
-        let Some(f) = last else { return Ok(false) };
+        Ok(())
+    }
+    /// Put the newest one there. Whether there was any.
+    fn take(&self, dc: &ID3D11DeviceContext, to: &ID3D11Texture2D) -> Result<bool> {
+        self.keep()?;
+        let Some(f) = self.last.take() else { return Ok(false) };
         unsafe {
             let t: ID3D11Texture2D = f.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?.GetInterface()?;
             dc.CopyResource(to, &t);
@@ -1124,6 +1194,7 @@ impl Live {
 }
 impl std::ops::Drop for Live {
     fn drop(&mut self) {
+        let _ = self.last.take().map(|f| f.Close());
         let _ = (self.session.Close(), self.pool.Close());
         unsafe {
             let _ = CloseHandle(self.event);
@@ -1131,15 +1202,18 @@ impl std::ops::Drop for Live {
     }
 }
 
-/// The compositor sets out this much later than it was told to, and what is drawn here must not be ahead of the text on it. Measured: with
-/// this the two are at most three pixels apart at full speed, without it nineteen.
-const LATE: Duration = Duration::from_millis(11);
+/// What is drawn now is seen with things where they were at the beginning of this picture of the compositor, less such a part of the time for one.
+/// Measured against an edge that the compositor moves itself: with this the two are never a tenth of a picture apart.
+const BACK: f32 = 0.65;
 /// How long the pointer may be between two things.
 const GAP: Duration = Duration::from_millis(130);
 /// How long the drop takes to fade when a panel opens under it.
 const FADES: Duration = Duration::from_millis(70);
 
-fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake: HANDLE, told: &Mutex<Wish>, more: &Mutex<Vec<Hand<Fresh>>>) -> Result<()> {
+fn from_u8(l: u8) -> Level {
+    [Level::Plain, Level::Light, Level::Full].into_iter().find(|x| *x as u8 == l).unwrap_or_default()
+}
+fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake: HANDLE, told: &Mutex<Wish>, more: &Mutex<Vec<Hand<Fresh>>>, level: &AtomicU8) -> Result<()> {
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     }
@@ -1148,21 +1222,26 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
     let mut drop = Drop::default();
     let mut rest = Rest::default();
     let mut over: Option<(Aim, Instant)> = None;
-    let (mut moves, mut last, mut was, mut rode) = (true, Instant::now(), vec![], (0.0, 0.0));
+    let (mut moves, mut last, mut was, mut rode, mut glided) = (true, Instant::now(), vec![], (0.0, 0.0), true);
+    let mut shown: Vec<Bead> = vec![];
+    d.level = Level::Full.min(from_u8(level.load(Relaxed))).max(Level::Light);
+    let (card, shares) = pace::card(&d.dev);
+    let (meter, mut period, mut asked) = (Meter::new(&d.dev, &d.dc).ok(), pace::period(), Instant::now());
+    let mut governor: Option<Governor> = None;
     loop {
-        // With something under way, every picture of the screen counts. Otherwise there is nothing to do until there is news.
-        let events: Vec<HANDLE> = [wake, lives[0].event, lives[1].event]
-            .into_iter()
-            .chain(panes.iter().map(|p| p.live.event))
-            .chain(panes.iter().filter_map(|p| Some(p.under.as_ref()?.0.event)))
-            .chain(panes.iter().filter_map(|p| Some(p.upper.as_ref()?.live.as_ref()?.event)))
-            .collect();
-        unsafe {
-            if moves {
-                DCompositionWaitForCompositorClock(Some(&events), 100);
-            } else {
-                WaitForMultipleObjects(&events, false, INFINITE);
-            }
+        if moves {
+            // One picture for each of the screen, always at the same moment of it. Whatever comes in between is in the next one: drawing at once for
+            // every piece of news made up to three pictures for one that was seen, and that one was from any moment.
+            unsafe { DCompositionWaitForCompositorClock(None, 100) };
+        } else {
+            // Nothing to do until there is news.
+            let events: Vec<HANDLE> = [wake, lives[0].event, lives[1].event]
+                .into_iter()
+                .chain(panes.iter().map(|p| p.live.event))
+                .chain(panes.iter().filter_map(|p| Some(p.under.as_ref()?.0.event)))
+                .chain(panes.iter().filter_map(|p| Some(p.upper.as_ref()?.live.as_ref()?.event)))
+                .collect();
+            unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
         }
         let Ok(wish) = told.lock().map(|w| w.clone()) else { return Ok(()) };
         if wish.quit {
@@ -1171,6 +1250,7 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         if wish.rests {
             lives.iter().for_each(Live::skip);
             d.drop(&d.upper, Some(&d.scene_view), &d.behind, d.frame, &[])?;
+            shown.clear();
             (drop, rest, moves) = (Drop::default(), Rest::default(), false);
             d.changed = true;
             continue;
@@ -1182,6 +1262,9 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         let behind = lives[0].take(&d.dc, &d.scene)?;
         let things = lives[1].take(&d.dc, &d.upper.things)?;
         let now = Instant::now();
+        if behind {
+            d.behind.ready.over(now);
+        }
         let dt = now.duration_since(last);
         if moves && dt < Duration::from_millis(2) {
             // Several pieces of news for one picture.
@@ -1192,12 +1275,28 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         // After a rest, time begins now.
         let dt = if moves { dt.as_secs_f32().min(0.034) } else { 1.0 / 165.0 };
         last = now;
-        let then = now.checked_sub(LATE).unwrap_or(now);
+        // Where things are in the picture the compositor makes next. It counts in its own pictures, and so do we.
+        let then = Beat::now().and_then(|b| b.start.checked_sub(b.period.mul_f32(BACK))).unwrap_or(now);
         let (top, k) = (d.top, d.scale);
         d.frame.accent = wish.accent;
+        if now.duration_since(asked) > Duration::from_secs(2) {
+            (period, asked) = (pace::period(), now);
+        }
+        // Left to us, or what the user wants.
+        let to = match wish.level {
+            None => governor.get_or_insert_with(|| Governor::new(from_u8(level.load(Relaxed)), shares)).level(),
+            Some(l) => {
+                governor = None;
+                level.store(l as u8, Relaxed);
+                l
+            }
+        }
+        .max(Level::Light);
+        if std::mem::replace(&mut d.level, to) != to {
+            d.anew(&mut panes);
+        }
         if std::mem::replace(&mut d.light, wish.light) != wish.light {
-            (d.stale, d.changed) = (true, true);
-            panes.iter_mut().for_each(|p| p.was = Default::default());
+            d.anew(&mut panes);
         }
         // The drop does not let go at once, so the pill under it waits as long before it gets smaller.
         let when = |swell: &Animated| if swell.target() > 0.0 { then } else { then.checked_sub(GAP).unwrap_or(then) };
@@ -1214,28 +1313,46 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         });
         let sails = wish.pills.iter().chain(wish.panes.iter().map(|p| &p.1)).any(|p| p.0.iter().any(|a| !a.settled(then)) || !p.2.settled(when(&p.2)));
         let mut within = false;
+        // Whether any glass of a panel was drawn for this picture.
+        let mut panels = false;
+        let timed = meter.as_ref().is_some_and(|m| m.start());
         for p in &mut panes {
             let Some((_, m)) = wish.panes.iter().find(|w| w.0 == p.id) else { continue };
             let r = place(m).0.offset(-p.at.x, top - p.at.y);
             let r = if p.rides { rect(around(k), around(k), r.w, r.h) } else { r };
             let round = m.0[4].value(then);
+            let want = wish.within.filter(|w| w.0 == p.id).map(|w| w.1);
+            let near = p.upper.as_ref().is_some_and(|u| u.near(want.is_some()));
             let mut fresh = p.live.take(&d.dc, &p.scene)?;
             if let Some((live, pic, _)) = &p.under {
                 fresh |= live.take(&d.dc, pic)?;
             }
-            let fresh = fresh || p.was != (r, round);
             if fresh {
-                d.pane(p, r, round)?;
+                p.behind.ready.over(now);
+            }
+            let fresh = fresh || p.was != (r, round) || near && p.upper.as_ref().is_some_and(|u| u.old.get());
+            if fresh {
+                panels = true;
+                d.pane(p, r, round, near)?;
                 p.was = (r, round);
-                p.drawn.store(true, Relaxed);
+                // Before the first picture has come there is nothing to see in it.
+                if p.behind.ready.came.get().is_some() {
+                    p.drawn.store(true, Relaxed);
+                }
             }
             let Some(u) = &mut p.upper else { continue };
             let things = match &u.live {
-                Some(l) => l.take(&d.dc, &u.things)?,
+                Some(l) if near => l.take(&d.dc, &u.things)?,
+                Some(l) => {
+                    l.keep()?;
+                    false
+                }
                 None => false,
             };
-            let want = wish.within.filter(|w| w.0 == p.id).map(|w| w.1);
             let aim = hold(&mut u.over, want, now);
+            if aim.is_none() {
+                u.over = None;
+            }
             let glides = u.drop.step(aim.map(|a| a.seen(p.at.x, p.at.y, k)), dt) | (aim.is_some() && want.is_none());
             if fresh || things || glides || u.moves {
                 d.drop_on(p)?;
@@ -1255,22 +1372,40 @@ fn run(mut d: Drawer, items: &[(GraphicsCaptureItem, DirectXPixelFormat)], wake:
         let glides = drop.step(aim.map(|a| a.seen(0.0, d.top, k)), dt) | waits | rest.step(rides.map(|r| r.1), dt);
         // It goes along with its pill, so only its way on that is on a spring.
         let from = rides.map_or(rode, |r| r.0);
-        rode = from;
         let gone = match over {
             Some((_, at)) if wish.drop.is_none() && wish.gone => 1.0 - now.duration_since(at).as_secs_f32() / FADES.as_secs_f32(),
             _ => 1.0,
         };
-        let fresh = behind | std::mem::take(&mut d.stale) | (was != pills);
-        let things = things | std::mem::take(&mut d.changed);
-        if fresh {
-            d.pills(&pills)?;
-        }
-        if fresh || things || glides || moves {
-            let (beads, meld) = beads(&drop, gone.clamp(0.0, 1.0), &rest, from, k);
+        let stale = std::mem::take(&mut d.stale);
+        let news = things | std::mem::take(&mut d.changed) | behind | stale;
+        let spots = if behind || stale || was != pills { d.pills(&pills, stale)? } else { vec![] };
+        let (beads, meld) = beads(&drop, gone.clamp(0.0, 1.0), &rest, from, k);
+        // Only if something about it, in it or under it is new. After it has come to rest there is one more picture.
+        let on = |s: &Part| beads.iter().any(|b| meet(s, &d.part(b.r, 28.0)));
+        // Coming to rest takes a drop seconds, and most of that is far less than a pixel.
+        let same = shown.len() == beads.len() && beads.iter().zip(&shown).all(|(a, b)| a.like(b));
+        if news || (glides || glided) && !same || rode != from || spots.iter().any(on) {
             d.drop(&d.upper, Some(&d.scene_view), &d.behind, Frame { meld, ..d.frame }, &beads)?;
+            shown = beads;
         }
+        (rode, glided) = (from, glides);
         was = pills;
         moves = sails || glides || within;
+        if let Some(m) = &meter {
+            if timed {
+                m.stop(panels && sails);
+            }
+            while let Some(ms) = m.answer() {
+                if let Some(l) = governor.as_mut().and_then(|g| g.see(ms, period)) {
+                    level.store(l as u8, Relaxed);
+                    if l != Level::Plain {
+                        d.level = l;
+                        d.anew(&mut panes);
+                    }
+                    pace::know(Some((card.clone(), l)));
+                }
+            }
+        }
     }
 }
 /// The drops there are now, and how much they flow together. `from`: the left upper corner of the pill with the app in use.
@@ -1351,6 +1486,8 @@ struct Upper {
     drop: Drop,
     over: Option<(Aim, Instant)>,
     moves: bool,
+    /// Without a drop the glass was drawn right where it is seen, so `glass` is an older one.
+    old: Cell<bool>,
 }
 impl Upper {
     /// `lanes`: how many strips below each other the glass is on.
@@ -1370,7 +1507,12 @@ impl Upper {
             drop: Drop::default(),
             over: None,
             moves: false,
+            old: Cell::new(true),
         })
+    }
+    /// There is a drop, or there will be one.
+    fn near(&self, wanted: bool) -> bool {
+        wanted || self.over.is_some() || self.drop.lift.at > 0.01 || self.dropped.get()
     }
 }
 /// The sheet of a panel, and what is needed to draw on it.
@@ -1389,13 +1531,15 @@ struct Board {
     upper: Option<Upper>,
     frosted: Option<f32>,
     rides: bool,
+    cut: bool,
     /// As it was drawn last.
     was: (Rect, f32),
 }
 impl Board {
     fn new(dev: &ID3D11Device, f: Fresh) -> Result<Board> {
         let size = (f.at.w as u32, f.at.h as u32);
-        let scene = texture(dev, size, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, false)?;
+        let small = if f.coarse { (size.0 / 2, size.1 / 2) } else { size };
+        let scene = texture(dev, small, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, false)?;
         let under = match &f.under {
             Some(item) => {
                 let t = texture(dev, size, DXGI_FORMAT_B8G8R8A8_UNORM, 1, false)?;
@@ -1411,6 +1555,7 @@ impl Board {
             upper,
             frosted: f.frosted,
             rides: f.rides,
+            cut: f.cut,
             under,
             id: f.id,
             edge: f.edge,
@@ -1420,7 +1565,7 @@ impl Board {
             at: f.at,
             view: view(dev, &scene, None)?,
             scene,
-            behind: pyramid(dev, size, SOFT)?,
+            behind: if f.coarse { Pyramid { coarse: 1, ..pyramid(dev, small, SOFT - 1)? } } else { pyramid(dev, size, SOFT)? },
             was: Default::default(),
         })
     }
@@ -1472,16 +1617,65 @@ fn pyramid(dev: &ID3D11Device, size: (u32, u32), levels: u32) -> Result<Pyramid>
     // Something small cannot be halved as often.
     let levels = levels.min(u32::BITS - size.0.max(size.1).leading_zeros()).max(1);
     let t = texture(dev, size, DXGI_FORMAT_R10G10B10A2_UNORM, levels, true)?;
-    Ok(Pyramid { all: view(dev, &t, None)?, levels: (0..levels).map(|l| Ok((view(dev, &t, Some(l))?, target(dev, &t, l)?))).collect::<Result<_>>()? })
+    Ok(Pyramid { all: view(dev, &t, None)?, levels: (0..levels).map(|l| Ok((view(dev, &t, Some(l))?, target(dev, &t, l)?))).collect::<Result<_>>()?, ready: Ready::default(), coarse: 0 })
 }
 
 /// A picture with its blurred copies.
 struct Pyramid {
     all: ID3D11ShaderResourceView,
     levels: Vec<(ID3D11ShaderResourceView, ID3D11RenderTargetView)>,
+    ready: Ready,
+    /// How often even the first is half as large as the glass.
+    coarse: u32,
+}
+/// For which part of a live picture the blurred copies are made. They are most of the work, and as long as nothing behind the glass changes the
+/// same ones will do, however that moves.
+#[derive(Default)]
+struct Ready {
+    part: Cell<Part>,
+    came: Cell<Option<Instant>>,
+    /// Pictures come one after the other.
+    runs: Cell<bool>,
+}
+/// Without news for so long a picture is taken to stay as it is. Longer than one of a film with 24 a second.
+const STAYS: Duration = Duration::from_millis(60);
+impl Ready {
+    /// There is a new picture, so none of it is of use any more.
+    fn over(&self, now: Instant) {
+        self.part.set((0, 0, 0, 0));
+        self.runs.set(self.came.replace(Some(now)).is_some_and(|c| now.duration_since(c) < STAYS));
+    }
+    /// What is still to be made to have all of `part`. If the picture stays, that is `whole` at once: glass on its way will be somewhere else next.
+    fn wants(&self, part: Part, whole: Part, now: Instant) -> Option<Part> {
+        let (l, t, r, b) = self.part.get();
+        if l <= part.0 && t <= part.1 && r >= part.2 && b >= part.3 {
+            return None;
+        }
+        let runs = self.runs.get() && self.came.get().is_some_and(|c| now.duration_since(c) < STAYS);
+        let make = if runs { part } else { whole };
+        self.part.set(make);
+        Some(make)
+    }
 }
 /// Left, top, right, bottom.
 type Part = (i32, i32, i32, i32);
+fn meet(a: &Part, b: &Part) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+/// Which pills are to be drawn if the sheet is cleared at `spots`: also those that only reach into one of these. What they cover is added.
+fn touched(all: &[(Rect, usize)], spots: &mut Vec<(Part, usize)>, own: impl Fn(&(Rect, usize)) -> (Part, usize)) -> Vec<(Rect, usize)> {
+    let mut hit = vec![false; all.len()];
+    loop {
+        let more: Vec<usize> = (0..all.len()).filter(|i| !hit[*i] && spots.iter().any(|s| s.1 == all[*i].1 && meet(&s.0, &own(&all[*i]).0))).collect();
+        if more.is_empty() {
+            return all.iter().zip(hit).filter(|h| h.1).map(|h| *h.0).collect();
+        }
+        for i in more {
+            hit[i] = true;
+            spots.push(own(&all[i]));
+        }
+    }
+}
 
 struct Drawer {
     dev: ID3D11Device,
@@ -1503,12 +1697,16 @@ struct Drawer {
     shaders: Shaders,
     /// The glass is white.
     light: bool,
+    /// The pills as they are on their sheet.
+    drawn: Vec<(Rect, usize)>,
+    level: Level,
 }
 struct Shaders {
     scene: ID3D11PixelShader,
     scene_on: ID3D11PixelShader,
     half: ID3D11PixelShader,
     glass: ID3D11PixelShader,
+    glass_light: ID3D11PixelShader,
     below: ID3D11PixelShader,
     copy: ID3D11PixelShader,
     larger: ID3D11PixelShader,
@@ -1533,6 +1731,7 @@ impl Drawer {
             scene_on: pixel("scene_on")?,
             half: pixel("half_size")?,
             glass: pixel("glass")?,
+            glass_light: pixel("glass_light")?,
             below: pixel("below")?,
             copy: pixel("copy")?,
             larger: pixel("larger")?,
@@ -1613,13 +1812,32 @@ impl Drawer {
             buffers,
             shaders,
             light: false,
+            drawn: vec![],
+            level: Level::Full,
         })
+    }
+    /// Draws the glass, as well as it may.
+    fn glass(&self) -> &ID3D11PixelShader {
+        if self.level == Level::Full {
+            &self.shaders.glass
+        } else {
+            &self.shaders.glass_light
+        }
+    }
+    /// Nothing that is drawn is any good now.
+    fn anew(&mut self, panes: &mut [Board]) {
+        (self.stale, self.changed) = (true, true);
+        panes.iter_mut().for_each(|p| p.was = Default::default());
     }
     /// The pixels in reach of `r`, `by` more units on each side.
     fn part(&self, r: Rect, by: f32) -> Part {
         let by = by * self.scale;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
         (((r.x - by) as i32).clamp(0, w), ((r.y - by) as i32).clamp(0, h), ((r.right() + by).ceil() as i32).clamp(0, w), ((r.bottom() + by).ceil() as i32).clamp(0, h))
+    }
+    /// All of the sheet that is drawn on.
+    fn whole(&self) -> Part {
+        (0, 0, self.size.0 as i32, self.size.1 as i32)
     }
     /// Light and dark edges are of other strengths on white glass.
     fn lit(&self, mut n: Numbers) -> Numbers {
@@ -1657,7 +1875,7 @@ impl Drawer {
     }
     fn blur(&self, p: &Pyramid, part: Part, levels: u32) {
         for l in 1..p.levels.len().min(levels as usize) {
-            self.draw(&self.shaders.half, [Some(&p.levels[l - 1].0), None, None], &p.levels[l].1, l as u32, part, false);
+            self.draw(&self.shaders.half, [Some(&p.levels[l - 1].0), None, None], &p.levels[l].1, l as u32 + p.coarse, part, false);
         }
     }
     fn show(&self, chain: usize, draw: impl FnOnce(&ID3D11Texture2D) -> Result<()>) -> Result<()> {
@@ -1672,10 +1890,11 @@ impl Drawer {
             chain.Present(0, DXGI_PRESENT(0)).ok()
         }
     }
-    /// The pills over what is behind them now.
-    fn pills(&mut self, all: &[(Rect, usize)]) -> Result<()> {
+    /// The pills over what is behind them now. Those that stayed as they were are left alone, unless there is something new behind them, or `anew`.
+    /// Returns where something was drawn.
+    fn pills(&mut self, all: &[(Rect, usize)], anew: bool) -> Result<Vec<Part>> {
         // What has become a panel shows nothing of this. The compositor fades it out, and its clock may be behind this one.
-        let all: Vec<&(Rect, usize)> = all.iter().filter(|(r, ..)| r.h < PANEL.1 * FAR * self.scale && r.w >= 1.0).collect();
+        let all: Vec<(Rect, usize)> = all.iter().filter(|(r, ..)| r.h < PANEL.1 * FAR * self.scale && r.w >= 1.0).copied().collect();
         // Next to each other they look at the same things, so those are only prepared once.
         let mut parts: Vec<Part> = all.iter().map(|(r, ..)| self.part(*r, 34.0)).collect();
         parts.sort_unstable();
@@ -1687,20 +1906,49 @@ impl Drawer {
             meet
         });
         self.put(0, &self.frame);
+        let (whole, now) = (self.whole(), Instant::now());
+        let reach = parts.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+        if all.is_empty() && self.drawn.is_empty() && !anew {
+            // Glass behind the windows of others has no bar.
+            return Ok(vec![]);
+        }
+        // On the whole strip at once, or only where there are pills.
+        match reach.and_then(|r| self.behind.ready.wants(r, whole, now)) {
+            Some(all) if all == whole => parts = vec![whole],
+            // Between them there is nothing.
+            Some(_) if parts.len() > 1 => self.behind.ready.part.set((0, 0, 0, 0)),
+            Some(_) => {}
+            None => parts.clear(),
+        }
+        let anew = anew || !parts.is_empty();
         for part in parts {
             self.draw(&self.shaders.scene, [Some(&self.scene_view), None, None], &self.behind.levels[0].1, 0, part, false);
             self.blur(&self.behind, part, LEVELS);
         }
+        let old = std::mem::replace(&mut self.drawn, all.clone());
+        let own = |(r, lane): &(Rect, usize)| (self.part(*r, AROUND), *lane);
+        let mut spots: Vec<(Part, usize)> = if anew { vec![] } else { old.iter().filter(|p| !all.contains(p)).chain(all.iter().filter(|p| !old.contains(p))).map(own).collect() };
+        if !anew && spots.is_empty() {
+            return Ok(vec![]);
+        }
+        let all = if anew { all } else { touched(&all, &mut spots, own) };
         unsafe {
             // It may still be looked at from drawing the drop.
             self.dc.PSSetShaderResources(0, Some(&[None, None, None]));
-            self.dc.ClearRenderTargetView(&self.upper.glass_view.1, &[0.0; 4]);
+            if anew {
+                self.dc.ClearRenderTargetView(&self.upper.glass_view.1, &[0.0; 4]);
+            } else {
+                let down = self.size.1 as i32;
+                let cuts: Vec<RECT> =
+                    spots.iter().map(|((l, t, r, b), lane)| (*l, t + *lane as i32 * down, *r, b + *lane as i32 * down)).map(|(left, top, right, bottom)| RECT { left, top, right, bottom }).collect();
+                self.dc.cast::<ID3D11DeviceContext1>()?.ClearView(&self.upper.glass_view.1, &[0.0; 4], Some(&cuts));
+            }
         }
-        for (r, lane) in all {
+        for (r, lane) in &all {
             let mut numbers = self.lit(PILL.white(self.light).numbers(*r, capsule(r.w, r.h), 1.0, self.scale, 0.0));
             numbers[34] = *lane as f32 * self.size.1;
             self.put(1, &numbers);
-            self.draw_on(&self.shaders.glass, [Some(&self.behind.all), None, None], &self.upper.glass_view.1, 0, self.part(*r, AROUND), true, Some(*lane));
+            self.draw_on(self.glass(), [Some(&self.behind.all), None, None], &self.upper.glass_view.1, 0, self.part(*r, AROUND), true, Some(*lane));
         }
         self.show(0, |back| {
             unsafe {
@@ -1708,29 +1956,34 @@ impl Drawer {
                 self.dc.CopyResource(back, &self.upper.glass);
             }
             Ok(())
-        })
+        })?;
+        Ok(if anew { vec![whole] } else { spots.into_iter().map(|s| s.0).collect() })
     }
     /// A panel at `r` on its own sheet, with corners this round.
-    fn pane(&mut self, p: &Board, r: Rect, round: f32) -> Result<()> {
+    /// `near`: with a drop on it, which needs the glass by itself as well.
+    fn pane(&mut self, p: &Board, r: Rect, round: f32, near: bool) -> Result<()> {
         // For this while its sheet is the one that is drawn on.
         let (size, frame) = (self.size, self.frame);
         self.size = (p.at.w, p.at.h);
         self.frame.size = [p.at.w, p.at.h];
+        self.frame.coarse = p.behind.coarse as f32;
+        self.frame.over = if p.cut { BEYOND } else { 0.0 };
         self.put(0, &self.frame);
-        let part = self.part(r, 96.0);
-        match &p.under {
-            Some((_, _, on)) => self.draw(&self.shaders.scene_on, [Some(&p.view), Some(on), None], &p.behind.levels[0].1, 0, part, false),
-            None => self.draw(&self.shaders.scene, [Some(&p.view), None, None], &p.behind.levels[0].1, 0, part, false),
+        if let Some(part) = p.behind.ready.wants(self.part(r, 96.0), self.whole(), Instant::now()) {
+            match &p.under {
+                Some((_, _, on)) => self.draw(&self.shaders.scene_on, [Some(&p.view), Some(on), None], &p.behind.levels[0].1, p.behind.coarse, part, false),
+                None => self.draw(&self.shaders.scene, [Some(&p.view), None, None], &p.behind.levels[0].1, p.behind.coarse, part, false),
+            }
+            self.blur(&p.behind, part, SOFT);
         }
-        self.blur(&p.behind, part, SOFT);
         let round = round.min(r.w.min(r.h) / 2.0);
         let look = p.frosted.map_or(PANE, |by| PANE.soon(by));
         let look = p.edge.map_or(look, |e| Material { refraction: e.refraction, depth: e.depth, blur: (e.blur, look.blur.1, e.whole), ..look });
         self.put(1, &self.lit(look.white(self.light).numbers(r, ([round; 2], 2.0), 1.0, self.scale, 0.0)));
         let done = self.show_on(&p.chain, |back| {
             let own;
-            // The drop above it needs the glass as well.
-            let v = match &p.upper {
+            let apart = p.upper.as_ref().filter(|_| near);
+            let v = match apart {
                 Some(u) => &u.glass_view.1,
                 None => {
                     own = target(&self.dev, back, 0)?;
@@ -1741,8 +1994,11 @@ impl Drawer {
                 self.dc.PSSetShaderResources(0, Some(&[None, None, None]));
                 self.dc.ClearRenderTargetView(v, &[0.0; 4]);
             }
-            self.draw(&self.shaders.glass, [Some(&p.behind.all), None, None], v, 0, self.part(r, 6.0), true);
+            self.draw(self.glass(), [Some(&p.behind.all), None, None], v, 0, self.part(r, 6.0 + BEYOND), true);
             if let Some(u) = &p.upper {
+                u.old.set(!near);
+            }
+            if let Some(u) = apart {
                 unsafe {
                     self.dc.OMSetRenderTargets(None, None);
                     self.dc.CopyResource(back, &u.glass);
@@ -1808,7 +2064,7 @@ impl Drawer {
                 self.blur(&u.below, part, 4);
                 let inside = &u.inside.levels[0].1;
                 self.draw(&s.copy, [Some(&u.below.levels[0].0), None, None], inside, 0, part, false);
-                self.draw(&s.glass, [Some(&u.below.all), None, None], inside, 0, part, true);
+                self.draw(self.glass(), [Some(&u.below.all), None, None], inside, 0, part, true);
                 self.draw(&s.larger, [None, None, Some(&u.things_view)], inside, 0, part, true);
                 self.blur(&u.inside, part, 4);
             }
@@ -1824,10 +2080,10 @@ impl Drawer {
                 let s = &self.shaders;
                 for part in parts(12.0) {
                     put(false);
-                    self.draw(&s.glass, [Some(&u.below.all), None, None], &v, 0, part, true);
+                    self.draw(self.glass(), [Some(&u.below.all), None, None], &v, 0, part, true);
                     self.draw(&s.cut, [Some(&u.inside.levels[0].0), None, None], &v, 0, part, true);
                     put(true);
-                    self.draw(&s.glass, [Some(&u.inside.all), None, None], &v, 0, part, true);
+                    self.draw(self.glass(), [Some(&u.inside.all), None, None], &v, 0, part, true);
                 }
             }
             Ok(())
@@ -1869,6 +2125,25 @@ mod tests {
         // Gone with the pointer.
         go(&mut d, None, 250);
         assert_eq!(d.lift.at, 0.0);
+    }
+    #[test]
+    fn copies_of_the_same_picture_are_made_once() {
+        let (r, whole) = (Ready::default(), (0, 0, 900, 700));
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        // It has come, and stays: all of it at once, and nothing more to do however the glass grows.
+        r.over(t);
+        assert_eq!(r.wants((300, 600, 400, 700), whole, t), Some(whole));
+        assert_eq!(r.wants((0, 0, 900, 700), whole, t + ms(500)), None);
+        // A video: only what is seen, for each picture.
+        for n in 1..5 {
+            r.over(t + ms(n * 8));
+        }
+        let now = t + ms(33);
+        assert_eq!(r.wants((300, 600, 400, 700), whole, now), Some((300, 600, 400, 700)));
+        assert_eq!(r.wants((310, 610, 390, 700), whole, now), None);
+        assert_eq!(r.wants((290, 600, 400, 700), whole, now), Some((290, 600, 400, 700)));
+        // It has stopped.
+        assert_eq!(r.wants((280, 600, 400, 700), whole, now + STAYS), Some(whole));
     }
     #[test]
     fn the_two_drops_flow_together_and_part_again() {

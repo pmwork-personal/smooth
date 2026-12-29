@@ -9,7 +9,9 @@ Everything of the original up to 0.6.1 is in, and on top of that, newest first:
 
 | Change | State |
 |---|---|
-| Liquid glass everywhere, in both themes, and a drop that glides over the bar | New in daily use |
+| Glass that adjusts itself to the graphics card and is drawn once per refresh, less work everywhere else, a switch for the effects | New in daily use. On a small chip it was only tried with one that is pretended |
+| The tray icon of the NVIDIA settings answers from the start | New. Seen from one of its two services only |
+| Liquid glass everywhere, in both themes, and a drop that glides over the bar | In daily use |
 | Each screen can have its own pills, in its own order and at its own sides, and has its own tray icons | In daily use |
 | The arrow opens the tray icons in a card of its own; a folder of the bar opens where it was clicked; Start slides over instead of hiding a pill | In daily use |
 | Tray icons that programs do not send again are remembered, or found at Explorer | In daily use. What happens after signing in is still to be seen |
@@ -39,7 +41,7 @@ Everything of the original up to 0.6.1 is in, and on top of that, newest first:
 
 Everything has it, see [DESIGN.md](DESIGN.md). Still to do or to see:
 
-- HDR video behind it was tried live and is good. Still to try: a busy graphics card, the second monitor for a day, a driver reset. Its memory over many hours.
+- HDR video behind it was tried live and is good. Still to try: a laptop with a small chip, 60 and 120 Hz, the second monitor for a day, a driver reset. Its memory over many hours.
 - Menus and settings keep the plain highlight, on purpose.
 
 ### 2. Lens

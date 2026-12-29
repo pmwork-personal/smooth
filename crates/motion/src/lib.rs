@@ -66,7 +66,7 @@ impl Spring {
 
 /// A value on a spring. Mirrors what the compositor runs, so a new target can start
 /// from the exact position and velocity on screen.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Animated {
     pub spring: Spring,
     from: f32,
@@ -109,6 +109,16 @@ impl Animated {
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.instant || now.saturating_duration_since(self.start).as_secs_f32() > self.spring.settle(0.0005)
+    }
+    /// If it was told to move since `from`, that begins only now: this is when the compositor hears of it.
+    pub fn sent(&mut self, from: Instant, now: Instant) {
+        if self.since(from) {
+            self.start = now;
+        }
+    }
+    /// It was told to move after this moment.
+    pub fn since(&self, from: Instant) -> bool {
+        !self.instant && self.start >= from
     }
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };

@@ -47,11 +47,15 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    /// Text as it was painted before: laying it out takes longer than painting it.
+    laid: RefCell<HashMap<Laid, IDWriteTextLayout>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
 /// The size of a line of text, by its text, size and weight.
+/// A text, how it is written, and the box it is in.
+type Laid = (String, (u32, u16, Align, bool), (u32, u32));
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
 impl Shared {
@@ -65,6 +69,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                laid: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
@@ -79,6 +84,7 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+        self.laid.borrow_mut().clear();
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -90,6 +96,7 @@ impl Shared {
             *self.locale.borrow_mut() = tag.into();
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
+            self.laid.borrow_mut().clear();
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
@@ -136,6 +143,26 @@ impl Shared {
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
+    }
+    /// This text as it is painted, in a box of this size.
+    fn laid(&self, s: &str, t: &TextStyle, w: f32, h: f32) -> Option<IDWriteTextLayout> {
+        let key = (s.to_string(), (t.size.to_bits(), t.weight, t.align, t.wrap), (w.to_bits(), h.to_bits()));
+        if let Some(l) = self.laid.borrow().get(&key) {
+            return Some(l.clone());
+        }
+        let l = unsafe {
+            let f = self.format(t.size, t.weight, t.align, t.wrap, false).ok()?;
+            let utf: Vec<u16> = s.encode_utf16().collect();
+            let l = self.dwrite.CreateTextLayout(&utf, &f, w, h).ok()?;
+            let _ = l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            l
+        };
+        let mut all = self.laid.borrow_mut();
+        if all.len() >= 1200 {
+            all.clear();
+        }
+        all.insert(key, l.clone());
+        Some(l)
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
@@ -377,11 +404,7 @@ impl<'a> Painter<'a> {
         }
         let Some(b) = self.brush(t.color) else { return };
         unsafe {
-            let sh = &self.gfx.shared;
-            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
-            let utf: Vec<u16> = s.encode_utf16().collect();
-            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
-            let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            let Some(l) = self.gfx.shared.laid(s, &t, a.w, a.h) else { return };
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }

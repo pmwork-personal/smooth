@@ -367,6 +367,14 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// The same for work that may take a little longer: it never takes the processor from whoever draws.
+pub fn background(name: &str, f: impl FnOnce() + Send + 'static) {
+    thread(name, move || {
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        f();
+    });
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

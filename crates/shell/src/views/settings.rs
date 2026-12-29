@@ -246,6 +246,16 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            if cfg.look.glass == Glass::Live {
+                l.toggle(tr("Glass effects"), tr("Off, what is behind is only blurred"), cfg.look.effects, |c| c.look.effects ^= true);
+            }
+            if cfg.look.glass == Glass::Live && cfg.look.effects {
+                l.pick(
+                    tr("Quality"),
+                    tr("Automatic keeps every movement smooth"),
+                    picks!(cfg.look.quality, look.quality; tr("Automatic") => Quality::Auto, tr("Best") => Quality::Best, tr("Simple") => Quality::Simple),
+                );
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));

@@ -6,10 +6,11 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::pace::{self, Level};
 use smooth_compose::parts::{Frame, Lens, Mark};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Aim, Backdrop, Behind, Bitmap, Gfx, GlassStyle, Layer, Liquid, LiquidPanel, Thumbs, OVER};
-use smooth_core::config::{Edge, Island, Zone};
+use smooth_compose::{Aim, Backdrop, Behind, Bitmap, Gfx, Glass, GlassStyle, Layer, Liquid, LiquidPanel, Thumbs, OVER};
+use smooth_core::config::{Edge, Island, Quality, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -223,6 +224,8 @@ pub struct Overlay {
     lands: Option<Instant>,
     /// How often it could not be made. Then the glass stays as it is.
     unmade: u32,
+    /// Where glass was when we last looked for the windows behind it, and which there were.
+    looked: Option<(Looked, Vec<isize>)>,
     /// When a panel that opens or closes has come to rest.
     rests_at: Option<Instant>,
     pop: Option<Surface>,
@@ -311,6 +314,7 @@ impl Overlay {
             sinks: None,
             lands: None,
             unmade: 0,
+            looked: None,
             rests_at: None,
             wall: None,
             lens: Lens::new(gfx)?,
@@ -439,9 +443,11 @@ impl Overlay {
         self.side != Side::Gone || self.hide_at.is_some()
     }
     /// Bring the live pictures behind the glass up to date. Returns the windows in them; none while nothing bends.
-    pub fn look_behind(&mut self, on: bool) -> Vec<isize> {
+    /// `anew`: the windows may be others. Without that it is only done if the glass is somewhere else now.
+    pub fn look_behind(&mut self, on: bool, anew: bool) -> Vec<isize> {
         if on && !self.in_sight() {
             // They stay as they are, or they would have to be made just when the bar slides in. Unseen they cost nothing.
+            self.looked = None;
             return vec![];
         }
         // Until it is really out of sight.
@@ -470,6 +476,10 @@ impl Overlay {
             over.push((0, 0, m.w, m.h));
         }
         let Some(behind) = &mut self.behind else { return vec![] };
+        let now = (on, bar, panel, over.clone(), line.map(|l| l as i32));
+        if !anew && self.looked.as_ref().is_some_and(|l| l.0 == now) {
+            return self.looked.as_ref().map(|l| l.1.clone()).unwrap_or_default();
+        }
         let mut list: Vec<smooth_platform::behind::Place> = vec![];
         if on {
             for (part, high) in [(bar, false), (panel, true)] {
@@ -486,7 +496,9 @@ impl Overlay {
         }
         let (dx, dy) = (self.m.x, self.m.y);
         behind.show(&list.iter().map(|(h, (l, t, r, b))| (*h, (l - dx, t - dy, r - dx, b - dy))).collect::<Vec<_>>());
-        list.into_iter().map(|l| l.0).collect()
+        let list: Vec<isize> = list.into_iter().map(|l| l.0).collect();
+        self.looked = Some((now, list.clone()));
+        list
     }
     pub fn forget_strip(&mut self) {
         self.strip = None;
@@ -517,6 +529,7 @@ impl Overlay {
     }
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        let began = Instant::now();
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -747,6 +760,13 @@ impl Overlay {
                 (None, None) => {}
             }
         }
+        // Everything is on its way now. The rest takes a few milliseconds, on a slow computer many, and the glass that is drawn along with it must not
+        // set out before it.
+        let over = [&self.pop, &self.sheet, &self.fold, &self.menu, &self.tip].into_iter().flatten();
+        let moving: Vec<&Glass> = self.bar.iter().map(|b| &b.1).chain(over).chain(self.leaving.iter().map(|l| &l.0)).map(|s| &s.glass).filter(|g| g.set_out(began)).collect();
+        if let Some(now) = (!moving.is_empty()).then(|| self.gfx.send()).flatten() {
+            moving.iter().for_each(|g| g.sent(began, now));
+        }
         self.flood(st);
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
@@ -762,11 +782,18 @@ impl Overlay {
             self.unmade += 1;
             self.liquid = None;
         }
-        if self.unmade >= 3 || !matches!(self.style.backdrop, Backdrop::Live) {
+        let want = match st.cfg.look.quality {
+            Quality::Auto => None,
+            Quality::Best => Some(Level::Full),
+            Quality::Simple => Some(Level::Light),
+        };
+        // This graphics card cannot keep up with any of it. What is open stays as it is until it closes.
+        let plain = want.is_none() && pace::known().is_some_and(|k| k.1 == Level::Plain) && self.liquid.as_ref().is_none_or(|l| !l.has_panes());
+        if plain || !st.cfg.look.effects || self.unmade >= 3 || !matches!(self.style.backdrop, Backdrop::Live) {
             self.liquid = None;
         } else if let (None, Some(b), Ok(root)) = (&self.liquid, &self.behind, self.bars.Parent()) {
             let size = (self.m.w as f32, self.m.h as f32);
-            match Liquid::new(&self.gfx, b, &root, &self.bars, size, st.cfg.bar.edge == Edge::Top, self.scale, smooth_platform::util::white(&self.m.name)) {
+            match Liquid::new(&self.gfx, b, &root, &self.bars, size, st.cfg.bar.edge == Edge::Top, self.scale, smooth_platform::util::white(&self.m.name), want) {
                 Ok(l) => self.liquid = Some(l),
                 Err(_) => self.unmade += 1,
             }
@@ -774,8 +801,14 @@ impl Overlay {
 
         if let Some(l) = &self.liquid {
             l.dress(st.pal.accent, !st.pal.dark);
+            l.limit(want);
         }
         self.flow();
+        if self.liquid.is_none() {
+            // Nobody lies over the glass of the compositor any more.
+            let over = [&self.pop, &self.sheet, &self.fold, &self.menu, &self.tip, &self.cargo].into_iter().flatten();
+            self.bar.iter().map(|b| &b.1).chain(over).chain(self.leaving.iter().map(|l| &l.0)).for_each(|s| s.glass.cover(false));
+        }
         for (_, s) in &mut self.bar {
             if self.liquid.is_none() {
                 let _ = s.glass.bare(None);
@@ -908,9 +941,12 @@ impl Overlay {
         // While all of them are away nobody looks, and they come back with the picture there is.
         // Until the last one is over the edge, it is as before.
         let away = side.some() || side == Side::Panel;
+        let (k, now) = (self.scale, Instant::now());
         let here = self.bar.iter().map(|(i, s)| {
             let there = !away || side.shows(*i);
-            (&s.glass, there, there || self.sinks.is_some())
+            // The drop is never on a panel. Everything that moves on one would have it drawn anew for nothing.
+            let pill = low(&s.what) && s.glass.shape(now).rect.h <= s.glass.target().rect.h + 3.0 * k;
+            (&s.glass, there && pill, there || self.sinks.is_some())
         });
         // Those on their way out as well.
         let pills: Vec<_> = here.chain(self.leaving.iter().filter(|l| l.1.is_some()).map(|l| (&l.0.glass, true, true))).collect();
@@ -1508,6 +1544,9 @@ impl Overlay {
         soon(self.lands);
         if self.liquid.as_ref().is_some_and(|l| l.has_panes()) {
             self.pane();
+            if self.liquid.as_ref().is_some_and(|l| l.waits()) {
+                next = Some(next.map_or(now + SOON, |n| n.min(now + SOON)));
+            }
         }
         if self.lands.is_some_and(|t| now >= t) {
             self.lands = None;
@@ -1521,6 +1560,9 @@ impl Overlay {
         if self.shrinks {
             // Nothing else says when it is low enough.
             self.drip();
+            if !self.shrinks {
+                self.flow();
+            }
             next = Some(next.map_or(now + SOON, |n| n.min(now + SOON)));
         }
         next
@@ -1546,6 +1588,10 @@ impl Drop for Overlay {
         win::destroy(self.show);
     }
 }
+
+type Sides = (i32, i32, i32, i32);
+/// Whether anybody looks, where the bar, the panel and all else is, and how high the middle of the bar.
+type Looked = (bool, Option<Sides>, Option<Sides>, Vec<Sides>, Option<i32>);
 
 /// The glass a notification icon is on: the bar, or the card above it.
 fn tray_slot(on_bar: bool) -> Slot {

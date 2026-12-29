@@ -24,7 +24,9 @@ cbuffer Frame : register(b0) {
     float rest_power;
     float meld;         // so far apart, in pixels, the two still pull at each other; 0 if there is only one
     float rest_magnify;
-    float3 end;
+    float coarse;       // how often the picture behind is half as large as the glass
+    float over;         // so many pixels the glass goes on beyond its edge, where somebody else cuts it off
+    float end;
     float4 rims;        // the light along their edges, of the first and of the second: from how far down, 0 the middle and 1 the end, and how wide
 };
 cbuffer Glass : register(b1) {
@@ -111,7 +113,7 @@ float4 scene(V i) : SV_Target {
 }
 // The same with our own glass on it, for what lies on that. That is a picture of its own: it is as it is stored, whatever white is here.
 float4 scene_on(V i) : SV_Target {
-    float4 on = second.Load(int3(i.pos.xy, 0));
+    float4 on = second.SampleLevel(samp, i.uv, 0);
     return float4(scene(i).rgb * (1 - on.a) + on.rgb, 1);
 }
 // One level of the blurred copies from the one before.
@@ -168,6 +170,14 @@ float3 behind(float2 p, float r) {
     float3 first = l0 < 0.5 ? backdrop.SampleLevel(samp, uv, 0).rgb : a;
     return lerp(first, bicubic(uv, min(l0 + 1, last)), lod - l0);
 }
+// The same for less: one look, or four where it is blurred.
+float3 about(float2 p, float r) {
+    float2 uv = clamp(p, 0.5, size - 0.5) / size;
+    float w, h, copies;
+    backdrop.GetDimensions(0, w, h, copies);
+    float lod = clamp(log2(1 + r * 0.75) - coarse, 0, copies - 1);
+    return lod < 1 ? backdrop.SampleLevel(samp, uv, lod).rgb : bicubic(uv, lod);
+}
 float tone(float l) {
     float range = max(face_hi - face_lo, 0.001);
     if (face_slope < range) return face_lo + face_slope * l + (range - face_slope) * l * l;
@@ -182,14 +192,14 @@ float lower(float2 p, float h) {
     return meld > 0 ? lerp(other[8].w * low_down(p.y, float2(rest.y, rest.w), rims.z), l, h) : l;
 }
 // The glass, premultiplied.
-float4 shade(float2 p) {
+float4 shade(float2 p, uniform bool simple) {
     float4 f = shape(p);
     float d = f.x;
     float2 n = f.yz;
     made_of(f.w);
     float lit = lower(p, f.w);
     float haze = 2.6 * ppp * (meld > 0 ? lerp(rims.w, rims.y, f.w) : rims.y);
-    float cov = edge_aa(d);
+    float cov = edge_aa(d - over);
     float4 under = 0;
     if (cov < 1 && Shade > 0.001) {
         float ds = shape(p - float2(0, shadow_y)).x;
@@ -201,7 +211,7 @@ float4 shade(float2 p) {
         float sides = lerp(0.35 * (1 - darkness), 1, n.x * n.x);
         float amount = dark_edge * lerp(0.50, 0.19, darkness) * sides * l * Thick;
         if (amount > 0.002) {
-            float k = min(amount / max(luma(behind(p - n * (max(d, 0) + 2 * ppp), 2)), 0.02), 0.95);
+            float k = min(amount / max(luma(simple ? about(p - n * (max(d, 0) + 2 * ppp), 2) : behind(p - n * (max(d, 0) + 2 * ppp), 2)), 0.02), 0.95);
             under = float4(under.rgb * (1 - k), 1 - (1 - under.a) * (1 - k));
         }
     }
@@ -227,7 +237,14 @@ float4 shade(float2 p) {
     float soft = blur * lerp(rim_blur, 1, smoothstep(0, max(feather, 1), depth));
     float spread = abs(shift * part) + apart;
     float3 c;
-    if (soft < 3 && (spread > 0.35 || foot > 1.3)) {
+    if (simple) {
+        soft = max(soft, min((foot - 1) * 0.4, 6));
+        c = about(p + n * shift, soft);
+        if (spread > 0.35) {
+            c.r = about(p + n * shift * (1 + part) + across, soft).r;
+            c.b = about(p + n * shift * (1 - part) - across, soft).b;
+        }
+    } else if (soft < 3 && (spread > 0.35 || foot > 1.3)) {
         float3 sum = 0, all = 0;
         float rr = max(soft < 1.2 ? 0 : soft, min(foot * 0.09, 2));
         int steps = 8;
@@ -273,7 +290,11 @@ float4 shade(float2 p) {
 float how_seen(float2 p) { return lerp(rest_seen, seen, drops(p).w); }
 float4 glass(V i) : SV_Target {
     float2 p = i.pos.xy - float2(0, lane);
-    return shade(p) * (meld > 0 ? how_seen(p) : seen);
+    return shade(p, false) * (meld > 0 ? how_seen(p) : seen);
+}
+float4 glass_light(V i) : SV_Target {
+    float2 p = i.pos.xy - float2(0, lane);
+    return shade(p, true) * (meld > 0 ? how_seen(p) : seen);
 }
 
 // What the drop looks at: the pills over what is behind them, with what is on them beside the drop. Those in it are put there later, larger.
@@ -281,7 +302,7 @@ float4 below(V i) : SV_Target {
     int3 at = int3(i.pos.xy, 0);
     float4 pic = icons.Load(at);
     float out_of = 1 - in_drop(i.pos.xy);
-    float3 c = backdrop.Load(at).rgb;
+    float3 c = backdrop.SampleLevel(samp, i.pos.xy / size, 0).rgb;
     [loop] for (int l = 0; l < (int)lanes; l++) {
         float4 pill = second.Load(at + int3(0, l * (int)lane_high, 0));
         c = c * (1 - pill.a) + pill.rgb;

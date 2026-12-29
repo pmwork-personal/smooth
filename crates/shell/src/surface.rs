@@ -100,8 +100,10 @@ impl Body {
         let k = cx.scale;
         let tile = tile(k);
         let last = ((self.total / tile).ceil() as i32 - 1).max(0);
-        let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        // The first time only what is seen: that is when the panel opens, and nothing may keep that waiting. The rest comes before it is scrolled to.
+        let more = if self.strips.is_empty() { 0.0 } else { tile * 0.5 };
+        let from = (((self.scroll - more) / tile).floor() as i32).clamp(0, last);
+        let to = (((self.scroll + self.area.h + more) / tile).floor() as i32).clamp(0, last);
         let kids = self.scroller.Children()?;
         self.strips.retain(|i, l| {
             let keep = (from - !again as i32..=to + !again as i32).contains(i);

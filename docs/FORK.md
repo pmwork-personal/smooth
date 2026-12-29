@@ -97,6 +97,8 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
   right behind the edge: their words begin near it, and the icons below would show between them.
 - **The light theme** bends in the same way, with a slight white frost (63 % white) instead of the black. Over something black that is grey, which cannot be helped.
 - **A window taken from its preview** is a card of the same glass, and the place it will go to is a rim lit from below that stays with the pointer.
+- **It adjusts itself.** If the graphics card cannot keep up, the glass is drawn more simply, and on small chips only blurred, so that movements stay smooth. Under
+  *Settings → Appearance* it can be fixed at the best or the simple one (*Quality*), or the bending and the drops can be switched off (*Glass effects*).
 - There is no setting for the tint any more: it had nothing left to change.
 
 ### Windows
@@ -157,6 +159,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | The month and the forecast sliding | `Folding` and `Moving` in `shell/surface.rs` |
 | Glass | `compose/glass.rs`, `compose/effect.rs`, `Palette` in `shapes/color.rs` |
 | Liquid glass and the drop | `compose/liquid.rs`, `compose/liquid.hlsl`; `flood`, `pane`, `drip` and `drop_over` in `shell/overlay.rs`; how it looks: `PILL`, `PANE`, `DROP`, `TINT` in `liquid.rs` |
+| How good the glass is, and when it is drawn | `compose/pace.rs`; `Look::quality` and `Look::effects` in `core/config.rs` |
 | The clear edge of the glass | `clear_edge` in `compose/glass.rs`, `compose/behind.rs`, `platform/behind.rs`, `look_behind` in `shell/overlay.rs` |
 
 Good to know before changing any of it:

@@ -125,8 +125,15 @@ library itself draws whole windows with an engine of its own.
   may be ahead, so it goes on drawing the pill far above that (`FAR`); otherwise there can be a frame with no glass at all.
 - **Brightness.** The picture of the windows is in floats, as a video may be brighter than white. They are divided by what white is on that monitor
   (`util::white`).
-- **Timing.** The compositor sets out about 11 ms later than it is told to (`LATE`). Without that the glass runs up to 19 pixels ahead of the text on it.
+- **Timing.** The glass is drawn once for each refresh of the screen: the thread waits for the compositor's clock. Springs are sent off at once (`Gfx::send`), and the
+  glass counts them from the frame in which the compositor really began (`pace::Beat`, `Glass::sent`). So it stays with its edge even if the program is late.
   It is one frame behind the windows it shows.
+- **Only what changed.** The blurred copies are made once for each picture (`Ready`), a pill is drawn again only if something under or on it is new, and a drop at rest
+  not at all. The blur of the compositor is hidden while ours covers it (`Glass::cover`).
+- **How good it is** (`compose/pace.rs`). `Meter` asks the card how long it worked on each picture, and `Governor` goes a step down if that is too much of a refresh, and
+  up again if there is room: the full glass, a simpler one (`glass_light`, the blur over pictures half as large), and only the blur of Windows. Chips that share the memory
+  of the computer begin with the simple one. A card of its own never goes below that: it runs slowly at rest, so the first pictures say little. What was found is in
+  `glass.json`. The settings can fix it (*Quality*), or leave all of it out (*Glass effects*).
 
 What costs little: 0.3 to 0.5 ms of graphics per frame on an RTX 5090, only while something changes, and some 50 MB for each screen, 25 to 40 more with a panel open.
 
@@ -322,6 +329,7 @@ messages, or run as administrator and are not reached. Two things bring theirs b
    (`NotifyIconSettings`), and tells of a window whether it has one now (`Shell_NotifyIconGetRect`). `tray_missed::search` asks for each window of those that run,
    4, 8, 16, 32 and 90 seconds after the start. Whoever is missing is first asked by itself. By the next time the icon is taken in as it is: how the program wants to be
    told of a click is known from an earlier run, as `tray.json` also keeps those that are not there now. If it was never seen, a click opens the program.
+   One is known by heart (`tray_kept::by_heart`): that of the NVIDIA settings, which belongs to a service and hears nothing of us.
 
 Those that are not on the bar wait in a card above the arrow (`Quick::Icons`). It always floats, whatever the settings say about panels. An icon is dragged from
 one to the other, or within either, and is shown where it would go (`State::tray_drag`). The card and the bar are two surfaces, so the icon changes from one to
@@ -432,6 +440,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `stash` | the pictures that were copied |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `tray.json` | the icons of the tray with their labels, for the next start |
+| `glass.json` | the name of the graphics card, and how good the glass is that it can draw |
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |

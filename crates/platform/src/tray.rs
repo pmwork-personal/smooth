@@ -332,6 +332,11 @@ fn take_in(host: &mut Host, found: Vec<Found>) -> (Vec<isize>, bool) {
         let icon = Icon { hwnd: f.hwnd, uid: f.uid, guid: f.guid, pin_key: key, tip: f.tip, image: f.image.map(|p| p.into()), ..Default::default() };
         host.icons.push(match known.zip(window) {
             Some((k, w)) => Icon { hwnd: w, callback: k.callback, version: k.version, plain_tip: k.plain_tip, tip: k.tip.clone(), image: picture(k).or(icon.image.clone()), ..icon },
+            None if f.guid == 0
+                && let Some((callback, version)) = tray_kept::by_heart(&f.file, &class(f.hwnd), f.uid) =>
+            {
+                Icon { callback, version, ..icon }
+            }
             None => Icon { opens: crate::util::process_path(window_pid(f.hwnd)).unwrap_or_default(), ..icon },
         });
     }
@@ -598,7 +603,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     host.ticks += 1;
                     if LOOKS.contains(&host.ticks) {
                         let to = id(h);
-                        crate::util::thread("missed icons", move || {
+                        crate::util::background("missed icons", move || {
                             *FOUND.lock().unwrap() = crate::tray_missed::search();
                             let _ = PostMessageW(Some(hwnd(to)), found(), WPARAM(0), LPARAM(0));
                         });
@@ -919,7 +924,7 @@ mod tests {
     fn a_missed_icon_is_asked_for_and_then_taken_in() {
         let w = unsafe { CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
         let (w, dot) = (id(w), || Pixels { w: 1, h: 1, bgra: vec![9; 4] });
-        let found = |uid, guid| Found { hwnd: w, windows: vec![w], uid, guid, tip: "old".into(), image: Some(dot()) };
+        let found = |uid, guid| Found { hwnd: w, windows: vec![w], file: "nvcontainer.exe".into(), uid, guid, tip: "old".into(), image: Some(dot()) };
         let mut host = Host { icons: vec![], post: std::sync::Arc::new(|_| ()), restart: Restart::default(), kept: vec![], known: vec![], ticks: 0, asked: vec![] };
         // Known from an earlier run, by its program and number, or by its GUID and the kind of its window.
         let told = |uid, guid, callback| Kept { version: 4, ..kept(&Icon { hwnd: w, uid, guid, callback, tip: "Mail".into(), pin_key: key_of(guid, w, uid), ..Default::default() }) };
@@ -934,6 +939,32 @@ mod tests {
         r.hwnd = w;
         apply(&mut host.icons, &r, |_| None, drop);
         assert!(host.icons.len() == 3 && host.icons[2].callback == 1234 && host.icons[2].opens.is_empty());
+        let _ = unsafe { DestroyWindow(hwnd(w)) };
+    }
+    #[test]
+    fn the_icon_of_nvidia_answers_from_the_start() {
+        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let name = w!("NotificationIconWindowClass");
+        unsafe { RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: name, ..Default::default() }) };
+        let w = id(unsafe { CreateWindowExW(Default::default(), name, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap());
+        let mut host = Host { icons: vec![], post: std::sync::Arc::new(|_| ()), restart: Restart::default(), kept: vec![], known: vec![], ticks: 0, asked: vec![] };
+        let found = |file: &str| Found { hwnd: w, windows: vec![w], file: file.into(), uid: 1051, guid: 0, tip: "NVIDIA".into(), image: None };
+        let mut second = |file| {
+            host.icons.clear();
+            host.asked.clear();
+            take_in(&mut host, vec![found(file)]);
+            take_in(&mut host, vec![found(file)]);
+            (host.icons[0].callback, host.icons[0].version, host.icons[0].opens.is_empty())
+        };
+        assert_eq!(second("nvdisplay.container.exe"), (0xB00, 3, true));
+        assert_eq!(second("other.exe"), (0, 0, false));
+        // What was seen on this computer counts for more.
+        host.known = vec![Kept { callback: 7, version: 4, ..kept(&Icon { hwnd: w, uid: 1051, pin_key: key_of(0, w, 1051), ..Default::default() }) }];
+        host.icons.clear();
+        take_in(&mut host, vec![found("nvcontainer.exe")]);
+        assert_eq!((host.icons[0].callback, host.icons[0].version), (7, 4));
         let _ = unsafe { DestroyWindow(hwnd(w)) };
     }
     #[test]

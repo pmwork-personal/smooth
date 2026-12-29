@@ -25,6 +25,9 @@ fn card() -> Option<(String, String, u64)> {
     }
 }
 
+/// There is no such card any more.
+#[derive(Debug)]
+pub struct Gone;
 pub struct Meter {
     query: PDH_HQUERY,
     engines: PDH_HCOUNTER,
@@ -49,14 +52,21 @@ impl Meter {
             ok.then_some(m)
         }
     }
-    /// `None` when the card is gone, as after a new driver. Then there may be another.
-    pub fn read(&self) -> Option<Gpu> {
+    /// Nothing while the card sleeps, as the larger one of a laptop does most of the time. `Gone` as after a new driver: then there may be another.
+    pub fn read(&self) -> std::result::Result<Option<Gpu>, Gone> {
         if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return None;
+            return Err(Gone);
         }
-        let used = values(self.memory)?.into_iter().filter(|v| v.0.starts_with(&self.luid)).map(|v| v.1).sum::<f64>();
-        let load = load(values(self.engines).unwrap_or_default().iter().map(|v| (v.0.as_str(), v.1)), &self.luid);
-        (used > 0.0).then(|| Gpu { name: self.name.clone(), load, used: used as u64, total: self.total })
+        let memory = values(self.memory, &self.luid).ok_or(Gone)?;
+        if memory.is_empty() {
+            return Err(Gone);
+        }
+        let used = memory.iter().map(|v| v.1).sum::<f64>();
+        if used <= 0.0 {
+            return Ok(None);
+        }
+        let load = load(values(self.engines, &self.luid).unwrap_or_default().iter().map(|v| (v.0.as_str(), v.1)), &self.luid);
+        Ok(Some(Gpu { name: self.name.clone(), load, used: used as u64, total: self.total }))
     }
 }
 impl Drop for Meter {
@@ -67,8 +77,14 @@ impl Drop for Meter {
     }
 }
 
-/// Every instance of a counter with its value, names in small letters.
-fn values(c: PDH_HCOUNTER) -> Option<Vec<(String, f64)>> {
+/// Whether this is in a name, whatever the size of its letters.
+fn within(name: &[u16], what: &str) -> bool {
+    let same = |a: &u16, b: u8| u8::try_from(*a).is_ok_and(|a| a.eq_ignore_ascii_case(&b));
+    name.windows(what.len().max(1)).any(|w| w.iter().zip(what.bytes()).all(|(a, b)| same(a, b)))
+}
+/// The instances of a counter that belong to this card, with their values, names in small letters. There are thousands, of every program, so
+/// nothing is made of the others.
+fn values(c: PDH_HCOUNTER, luid: &str) -> Option<Vec<(String, f64)>> {
     unsafe {
         let (mut size, mut n) = (0, 0);
         if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, None) != PDH_MORE_DATA {
@@ -79,7 +95,13 @@ fn values(c: PDH_HCOUNTER) -> Option<Vec<(String, f64)>> {
         if PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut size, &mut n, Some(buf.as_mut_ptr())) != 0 {
             return None;
         }
-        Some(buf[..n as usize].iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| (i.szName.to_string().unwrap_or_default().to_lowercase(), i.FmtValue.Anonymous.doubleValue)).collect())
+        Some(
+            buf[..n as usize]
+                .iter()
+                .filter(|i| i.FmtValue.CStatus == 0 && !i.szName.is_null() && within(i.szName.as_wide(), luid))
+                .map(|i| (i.szName.to_string().unwrap_or_default().to_lowercase(), i.FmtValue.Anonymous.doubleValue))
+                .collect(),
+        )
     }
 }
 /// Each program has its part of each engine. The busiest of those that draw or compute is what counts. A film keeps a decoder
@@ -97,6 +119,11 @@ fn load<'a>(parts: impl Iterator<Item = (&'a str, f64)>, luid: &str) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_name_is_looked_for_in_any_letters() {
+        let name: Vec<u16> = "pid_12_luid_0x00000000_0x0001199C_phys_0".encode_utf16().collect();
+        assert!(super::within(&name, "luid_0x00000000_0x0001199c_") && !super::within(&name, "luid_0x00000000_0x00014db5_") && !super::within(&name[..5], "luid_0x"));
+    }
     #[test]
     fn the_busiest_engine_counts() {
         let v = [

@@ -139,7 +139,8 @@ Live glass is not free. Measured on one PC with a fast graphics card and two lar
 | Private memory | about 300 MB |
 | Processor, in ordinary use | about 8 % of one core |
 
-The glass is only drawn again when something behind it or on it changes. Smaller screens need less. How it does on a weak graphics card or a laptop has not been tried.
+The glass is only drawn again when something behind it or on it changes. Smaller screens need less. If a graphics card cannot keep
+up, the glass becomes simpler by itself, and *Settings → Appearance* has a switch to leave the effects out. How well that does on a laptop has not been tried yet.
 
 ## Privacy
 

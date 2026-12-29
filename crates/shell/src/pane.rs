@@ -241,7 +241,7 @@ impl Pane {
         root.Children()?.InsertAtBottom(&behind.hidden)?;
         let bars = c.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&bars)?;
-        let liquid = Liquid::new(gfx, &behind, &root, &bars, (w, h), false, k, util::white(&screen.name))?;
+        let liquid = Liquid::new(gfx, &behind, &root, &bars, (w, h), false, k, util::white(&screen.name), None)?;
         let glass = Glass::new(gfx, (w, h))?;
         root.Children()?.InsertAtTop(&glass.root)?;
         glass.set_anchor(0.0, 0.0)?;

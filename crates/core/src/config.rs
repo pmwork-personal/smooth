@@ -58,6 +58,10 @@ choice!(
     Finder { Everything, Arke, Windows }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(
+    /// How live glass is drawn. Left to us, it is as good as the graphics card can do without a movement that stutters.
+    Quality { Auto, Best, Simple }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -222,6 +226,9 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    /// Live glass bends what is behind it, and a drop follows the pointer. Without that it is only blurred.
+    pub effects: bool,
+    pub quality: Quality,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
@@ -551,7 +558,18 @@ impl Default for General {
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { theme: Theme::Auto, glass: Glass::Live, accent: String::new(), font: String::new(), style: MotionStyle::Springy, speed: MotionSpeed::Normal, marquee: true, album_colour: true }
+        Self {
+            theme: Theme::Auto,
+            glass: Glass::Live,
+            effects: true,
+            quality: Quality::Auto,
+            accent: String::new(),
+            font: String::new(),
+            style: MotionStyle::Springy,
+            speed: MotionSpeed::Normal,
+            marquee: true,
+            album_colour: true,
+        }
     }
 }
 impl Default for Bar {
@@ -718,8 +736,11 @@ impl Config {
         Config::parse(&t)
     }
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::store::write_atomic(path, text.as_bytes())
+        crate::store::write_atomic(path, self.text()?.as_bytes())
+    }
+    /// How it is written down.
+    pub fn text(&self) -> std::io::Result<String> {
+        toml::to_string_pretty(self).map_err(std::io::Error::other)
     }
 }
 
