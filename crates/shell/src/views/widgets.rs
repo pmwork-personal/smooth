@@ -4,6 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
+use smooth_core::groups::Cell;
 use smooth_core::i18n::{plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -44,9 +45,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
-/// The apps there is no room for on the bar. Folders are open there.
-fn more(st: &State, ctx: Ctx) -> Vec<smooth_core::tasks::Task> {
-    st.row_on(ctx.monitor).iter().skip(ctx.apps).flat_map(|c| c.tasks().to_vec()).collect()
+/// The apps and folders there is no room for on the bar.
+fn more(st: &State, ctx: Ctx) -> Vec<Cell> {
+    st.split_on(ctx.monitor, ctx.apps).rest
 }
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
@@ -142,23 +143,46 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            for (n, t) in more(st, ui.ctx).iter().enumerate() {
+            for (n, cell) in more(st, ui.ctx).iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
+                spare(ui, r, cell);
             }
         }
         _ => {}
     }
 }
 
+/// An app or a folder with its name, as on the bar in all else.
+fn spare(ui: &mut Ui, r: Rect, cell: &Cell) {
+    let (st, c) = (ui.st, ui.c);
+    let id = cell.id();
+    let side = 36.0;
+    let pic = rect(r.cx() - side / 2.0, r.y + 12.0, side, side);
+    let on = st.onto.as_deref() == Some(id);
+    if on {
+        ui.p.fill(pic.inset(-6.0, -6.0), 14.0, c.accent.alpha(0.3));
+        ui.p.stroke(pic.inset(-6.0, -6.0), 14.0, 1.5, c.accent);
+    }
+    let (name, draw, holds) = match cell {
+        Cell::App(t) => (st.app_name(id), picture_of(ui, &t.id), vec![]),
+        Cell::Folder(_, tasks) => {
+            let name = folder_name(st, id, ui.ctx.monitor);
+            (name, Drawn::Folder(tasks.iter().take(4).map(|t| picture_of(ui, &t.id)).collect()), tasks.iter().map(|t| t.id.clone()).collect())
+        }
+    };
+    let s = match cell {
+        Cell::App(_) => ui.spot(r, &name, 14.0, Act::App(id.into())),
+        Cell::Folder(..) => ui.spot(r, &format!("{}: {name}", tr("Folder")), 14.0, Act::AppFolder(id.into())),
+    };
+    s.alt = Act::Open(What::Menu(if holds.is_empty() { Menu::App(id.into()) } else { Menu::AppFolder(id.into()) }));
+    (s.drag, s.pic) = (Some(id.into()), Some(id.into()));
+    ui.out.sprites.push(Sprite { key: id.into(), r: pic, draw, magnify: false, holds });
+    ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+    if cell.tasks().iter().any(|t| !t.windows.is_empty()) && !on {
+        let col = if cell.tasks().iter().any(|t| st.alert(t)) { c.warn } else { c.accent };
+        ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+    }
+}
 /// A load and how it went in the last minutes.
 fn lately(ui: &mut Ui, a: &mut Rect, v: f32, all: &std::collections::VecDeque<f32>) {
     let c = ui.c;

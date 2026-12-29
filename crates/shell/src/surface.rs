@@ -953,6 +953,10 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
+    /// Is there a picture of that name?
+    pub fn shows(&self, key: &str) -> bool {
+        self.sprites.contains_key(key)
+    }
     /// Put a held sprite under the pointer.
     pub fn carry(&self, key: &str, x: f32, k: f32) -> Result<()> {
         if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {

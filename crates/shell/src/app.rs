@@ -257,9 +257,6 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
-    /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
-    /// are on another virtual desktop.
-    pub recent: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -388,7 +385,6 @@ impl App {
             card: card_now(),
             starting: vec![],
             switch_all: vec![],
-            recent: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -560,6 +556,13 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            // Now that the bar has been laid out: it has room for everything again, and there is nothing behind the button for more.
+            let bare = |p: &Panel| p.what == What::Widget(Island::Apps) && self.screen(p.monitor).is_some_and(|s| self.st.split_on(p.monitor, s.ctx.apps).rest.is_empty());
+            if self.shown.panel.as_ref().is_some_and(bare) {
+                self.close(!self.soft);
+                let dirty = std::mem::take(&mut self.dirty);
+                self.refresh(dirty);
+            }
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
@@ -1102,7 +1105,7 @@ impl App {
         }
         // A window can belong to another one and still have a place of its own in the list.
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
-        smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
+        smooth_core::tasks::used(&mut self.st.used, if own { front } else { h });
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1783,7 +1786,7 @@ impl App {
         }
         self.glaze();
         self.look_behind(true);
-        self.recent.retain(|h| wins::exists(*h));
+        self.st.used.retain(|h| wins::exists(*h));
         self.activated();
         // So much of an open folder has started that it is none any more.
         let gone = |p: &Panel| matches!(&p.what, What::AppFolder(id) if !self.st.row_on(p.monitor).iter().any(|c| c.id() == id));

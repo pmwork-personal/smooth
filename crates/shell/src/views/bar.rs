@@ -624,7 +624,7 @@ fn app(f: &mut Flow, st: &State, t: &Task) {
         dot(ui, r, &t.id, std::slice::from_ref(t));
     });
 }
-fn picture_of(ui: &Ui, id: &str) -> Drawn {
+pub fn picture_of(ui: &Ui, id: &str) -> Drawn {
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |k| k.as_str());
     match ui.st.icon(key) {
         Some(b) => Drawn::Icon(b, 1.0),
@@ -670,10 +670,9 @@ pub fn folder_name(st: &State, id: &str, monitor: isize) -> String {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     f.gap(ENDS);
-    let row = st.row_on(ctx.monitor);
-    let n = row.len().min(ctx.apps);
-    let lines = smooth_core::groups::lines(&row, &st.cfg.bar.app_folders);
-    for (cell, line) in row[..n].iter().zip(lines) {
+    let row = st.split_on(ctx.monitor, ctx.apps);
+    let lines = smooth_core::groups::lines(&row.bar, &st.cfg.bar.app_folders);
+    for (cell, line) in row.bar.iter().zip(lines) {
         if line {
             f.add(LINE, |ui, r| ui.p.fill(r.center(1.0, 20.0), 0.0, ui.c.line.alpha((ui.c.line.a * 1.8).min(1.0))));
         }
@@ -699,9 +698,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             dot(ui, r, id, tasks);
         });
     }
-    if n < row.len() {
+    if !row.rest.is_empty() {
         f.add(SLOT, |ui, r| {
-            let alert = row[n..].iter().flat_map(|c| c.tasks()).any(|t| st.alert(t));
+            let alert = row.rest.iter().flat_map(|c| c.tasks()).any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });

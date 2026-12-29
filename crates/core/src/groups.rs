@@ -48,6 +48,66 @@ pub fn cells(tasks: Vec<Task>, folders: &[Folder]) -> Vec<Cell> {
     }
     out
 }
+/// A row for which there may be too little room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Split {
+    pub bar: Vec<Cell>,
+    /// What is behind the button for more.
+    pub rest: Vec<Cell>,
+}
+/// Room for `n` cells on the bar: whatever runs comes first, then the others as they are arranged. All of them keep their order. If more
+/// runs than there is room for, those stay that were used last. `used` are the windows by when they were, the last one first.
+pub fn split(tasks: Vec<Task>, folders: &[Folder], n: usize, used: &[isize]) -> Split {
+    let place: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+    let row = cells(tasks, folders);
+    if row.len() <= n {
+        return Split { bar: row, rest: vec![] };
+    }
+    let rank = |c: &Cell| {
+        let last = c.tasks().iter().flat_map(|t| &t.windows).map(|w| used.iter().position(|u| u == w).unwrap_or(used.len())).min();
+        // A folder may stand next to one that has left it, further up the row than it is itself.
+        (last.is_none(), last.unwrap_or(0), place.iter().position(|p| c.tasks().first().is_some_and(|t| t.id == *p)))
+    };
+    let mut best: Vec<usize> = (0..row.len()).collect();
+    best.sort_by_key(|i| rank(&row[*i]));
+    best.truncate(n);
+    let mut out = Split::default();
+    for (i, c) in row.into_iter().enumerate() {
+        if best.contains(&i) { &mut out.bar } else { &mut out.rest }.push(c);
+    }
+    out
+}
+impl Split {
+    pub fn all(&self) -> impl Iterator<Item = &Cell> {
+        self.bar.iter().chain(&self.rest)
+    }
+    /// All apps with those on the bar in this order. The others come after them, or another one would take the place of what was moved.
+    pub fn with_bar(&self, bar: Vec<String>) -> Vec<String> {
+        bar.into_iter().chain(ids(&self.rest)).collect()
+    }
+    /// All apps after moving `what`, one of the rest, next to another one of those.
+    pub fn moved(&self, what: &str, on: &str, after: bool) -> Option<Vec<String>> {
+        let mut rest = self.rest.clone();
+        let c = rest.remove(rest.iter().position(|c| c.id() == what)?);
+        rest.insert(rest.iter().position(|c| c.id() == on)? + after as usize, c);
+        Some(ids(&self.bar).chain(ids(&rest)).collect())
+    }
+    /// All apps after `what`, one of the rest, has gone to the bar, as the cell `at` there. The last one that does not run makes room for
+    /// it. If all of them run, or `what` does, there is none to be had.
+    pub fn onto_bar(&self, what: &str, at: usize) -> Option<Vec<String>> {
+        let idle = |c: &Cell| c.tasks().iter().all(|t| t.windows.is_empty());
+        let c = self.rest.iter().find(|c| c.id() == what && idle(c))?;
+        let out = self.bar.iter().rposition(idle)?;
+        let mut bar: Vec<&Cell> = self.bar.iter().collect();
+        let gone = bar.remove(out);
+        bar.insert((at - (at > out) as usize).min(bar.len()), c);
+        let rest = std::iter::once(gone).chain(self.rest.iter().filter(|c| c.id() != what));
+        Some(bar.into_iter().chain(rest).flat_map(|c| c.tasks()).map(|t| t.id.clone()).collect())
+    }
+}
+fn ids(cells: &[Cell]) -> impl Iterator<Item = String> + '_ {
+    cells.iter().flat_map(|c| c.tasks()).map(|t| t.id.clone())
+}
 /// The folder each cell belongs to, if that has more than one here.
 fn kin<'a>(cells: &'a [Cell], folders: &'a [Folder]) -> Vec<Option<&'a str>> {
     let of = |c: &'a Cell| match c {
@@ -195,6 +255,49 @@ mod tests {
         assert_eq!(look(&row("bcd")).len(), 5);
         // Nothing beside them, nothing to keep apart.
         assert_eq!(lines(&cells(running(&["b", "c", "d"], "b"), &f), &f), [false, false]);
+    }
+    #[test]
+    fn what_runs_stays_on_the_bar() {
+        let look = |s: &Split| (s.bar.iter().map(Cell::id).collect::<Vec<_>>().join(" "), s.rest.iter().map(Cell::id).collect::<Vec<_>>().join(" "));
+        let of = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let all = ["a", "b", "c", "d", "e", "f"];
+        let cut = |run, n| look(&split(running(&all, run), &[], n, &[]));
+        assert_eq!(cut("", 6), of("a b c d e f", ""));
+        assert_eq!(cut("", 4), of("a b c d", "e f"));
+        assert_eq!(cut("ef", 4), of("a b e f", "c d"));
+        assert_eq!(cut("e", 1), of("e", "a b c d f"));
+        // More of them than there is room for: the ones used last, in the order of the row.
+        let many: Vec<Task> = all.iter().zip(1..).map(|(a, w)| Task { id: a.to_string(), windows: vec![w], pinned: false }).collect();
+        assert_eq!(look(&split(many.clone(), &[], 3, &[5, 2, 6, 1])), of("b e f", "a c d"));
+        // Going back to one that is there changes nothing.
+        assert_eq!(look(&split(many, &[], 3, &[6, 5, 2, 1])), of("b e f", "a c d"));
+        // A folder does not run. It goes away as one, and what has left it stays.
+        let f = [Folder { id: "folder:1".into(), name: String::new(), apps: ["b", "c", "d"].map(String::from).into() }];
+        assert_eq!(look(&split(running(&all, "cf"), &f, 3, &[])), of("a c f", "folder:1 e"));
+        assert_eq!(look(&split(tasks(&["c", "a", "b", "d"]).into_iter().map(|t| Task { windows: vec![1; (t.id == "c") as usize], ..t }).collect(), &f, 2, &[])), of("c a", "folder:1"));
+    }
+    #[test]
+    fn what_is_moved_stays_where_it_is_put() {
+        let all = ["a", "b", "c", "d", "e", "f"];
+        let row = |order: &[String], run: &str| split(running(&order.iter().map(String::as_str).collect::<Vec<_>>(), run), &[], 4, &[]);
+        let ids = |v: &[Cell]| v.iter().map(Cell::id).collect::<String>();
+        let s = row(&all.map(String::from), "ef");
+        assert_eq!((ids(&s.bar), ids(&s.rest)), ("abef".into(), "cd".into()));
+        // To the end of the bar, past one that runs.
+        let now = row(&s.with_bar(["b", "e", "f", "a"].map(String::from).into()), "ef");
+        assert_eq!((ids(&now.bar), ids(&now.rest)), ("befa".into(), "cd".into()));
+        // Among the rest.
+        assert_eq!(ids(&row(&s.moved("d", "c", false).unwrap(), "ef").rest), "dc");
+        assert_eq!(ids(&row(&s.moved("c", "d", true).unwrap(), "ef").rest), "dc");
+        assert_eq!((s.moved("a", "c", true), s.moved("c", "a", true)), (None, None));
+        // From there to the bar, wherever it is held.
+        for (at, want) in [(0, "daef"), (1, "adef"), (2, "adef"), (3, "aedf"), (4, "aefd"), (9, "aefd")] {
+            let now = row(&s.onto_bar("d", at).unwrap(), "ef");
+            assert_eq!((ids(&now.bar), ids(&now.rest)), (want.into(), "bc".into()), "at {at}");
+        }
+        // Nobody there who could go.
+        assert_eq!(row(&all.map(String::from), "abcd").onto_bar("e", 0), None);
+        assert_eq!(row(&all.map(String::from), "abcde").onto_bar("e", 0), None);
     }
     #[test]
     fn a_family_moves_together() {

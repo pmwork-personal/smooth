@@ -7,6 +7,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- When there are more apps than fit on the bar, the open ones stay on it, and those that do not run go behind the button with the dots.
+- Folders are folders there, too. Drag one app onto another to make one, drag an app onto the bar to have it there, or change the order.
 - A power plan that you change somewhere else shows in the quick settings at once, and a long list of plans scrolls.
 
 ### Fixed

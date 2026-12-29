@@ -145,6 +145,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             return Some(vec![]);
         }
+        "bar-more" | "more" | "more-onto" => {
+            folders_on_the_bar(st);
+            // More than fit, and the last ones of them run.
+            st.cfg.bar.order.retain(|i| matches!(i, Island::Pill | Island::Apps | Island::Cpu | Island::Status | Island::Ai | Island::Disk));
+            for n in 0..34isize {
+                st.tasks.push(Task { id: format!("Program {n}"), windows: if n > 30 { vec![200 + n] } else { vec![] }, pinned: true });
+            }
+            for (what, on) in [("Program 26", "Program 25"), ("Program 27", "folder:3"), ("Program 29", "Program 28")] {
+                smooth_core::groups::join(&mut st.cfg.bar.app_folders, what, on);
+            }
+            st.onto = (name == "more-onto").then(|| "Program 24".into());
+            match name {
+                "bar-more" => return Some(vec![]),
+                _ => What::Widget(Island::Apps),
+            }
+        }
         "menu-app-folder" => {
             folders_on_the_bar(st);
             What::Menu(Menu::AppFolder("folder:1".into()))

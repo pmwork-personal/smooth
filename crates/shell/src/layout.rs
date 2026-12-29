@@ -362,6 +362,24 @@ mod tests {
         assert_eq!(islands(&st, &sh, &mut one, None), first);
     }
     #[test]
+    fn what_runs_is_on_the_bar_and_folders_stay_folders_beside_it() {
+        use smooth_core::tasks::Task;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        st.tasks = (0..40).map(|i| Task { id: format!("app{i}"), windows: if i > 36 { vec![i] } else { vec![] }, pinned: true }).collect();
+        smooth_core::groups::join(&mut st.cfg.bar.app_folders, "app31", "app30");
+        let w = islands(&st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1.w;
+        let row = st.split_on(ctx.monitor, ctx.apps);
+        assert!(ctx.apps < 39 && row.bar.len() == ctx.apps && row.bar.len() + row.rest.len() == 39);
+        assert_eq!(row.bar[ctx.apps - 3..].iter().map(|c| c.id()).collect::<Vec<_>>(), ["app37", "app38", "app39"]);
+        assert!(row.rest.iter().any(|c| c.id() == "folder:1" && c.tasks().len() == 2));
+        // Another one starts: it takes the place of one that does not run, and nothing gets wider.
+        st.tasks[35].windows = vec![99];
+        assert_eq!(islands(&st, &sh, &mut ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1.w, w);
+        let now = st.split_on(ctx.monitor, ctx.apps);
+        assert!(now.bar.iter().any(|c| c.id() == "app35") && now.rest.first() == row.bar.get(ctx.apps - 4));
+    }
+    #[test]
     fn without_apps_there_is_no_island_for_them() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

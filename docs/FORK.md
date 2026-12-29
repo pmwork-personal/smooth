@@ -18,6 +18,10 @@ everything of the original up to 0.6.1, and goes its own way: one person's taste
   with a single app is none.
 - **What runs steps out of its folder** and stands next to it for as long as it runs. With one app left there is no folder, and that one stands there itself. Thin
   lines keep the apps of such a folder apart from the others. They are dragged as one, and among themselves one by one (`groups::cells`, `lines`, `drag`).
+- **More apps than fit:** what runs stays on the bar, and the others go behind the button with the dots, the last ones first (`groups::split`). If more runs than
+  there is room for, those stay that were used last, so that going back to one that is there moves nothing. Behind the button everything is as on the bar: a
+  folder is one tile, and opens on the bar. Dropped onto another app, or onto something on the bar, an app goes into a folder with it. Held between two apps of
+  the bar it is on the bar from then on, and the last one there that does not run makes room (`Split::onto_bar`).
 - **Status pill:** arrow, pinned tray icons, music, network and sound, in that order. Music folds away 20 seconds after a pause. Its title
   gets less room on a narrow screen.
 - **The weather is in the Start pill**, between the time and the bell, and under the time in the panel. There it is one line, and a click opens the forecast.
@@ -137,7 +141,7 @@ Black and see-through: over black it is black, and only its rim is left. Everyth
 | All apps in order | `Shelf` and `list` in `core/start.rs`, `shelves` in `platform/apps.rs`; `probe dump` prints what comes out |
 | The tray icons on the bar and in their card | `core/tray.rs`; `icons` in `views/quick.rs`; dragging in `shell/overlay.rs` (`tray_drag`, `hold_tray`) |
 | Pointing at tray icons | `platform/tray.rs` (`point`, `leave`, `stand`), `shell/overlay.rs` (`area_of`: popups keep clear of the open panel) |
-| Folders of the bar | `core/groups.rs`; `stand` in `core/layout.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app` and `drop_app` in `shell/input.rs`; `What::AppFolder` |
+| Folders of the bar | `core/groups.rs`; `stand` in `core/layout.rs`; `apps` and `inside` in `views/bar.rs`; `drag_app`, `drag_spare` and `drop_app` in `shell/input.rs`; `spare` in `views/widgets.rs`; `What::AppFolder` |
 | An open folder of Start, and moving pins | `fold` and `fold_place` in `views/start.rs`, `Slot::Fold`; `PinDrag`, `Page::pins`, `drag_pin` and `drop_pin` in `shell/input.rs` |
 | Start and Home together | `views/hub.rs`, `merged` in `shell/app.rs`, the second list (`side`) in `shell/surface.rs` |
 | The phone | `core/phone.rs`, `platform/phone.rs`, `views/phone.rs` |

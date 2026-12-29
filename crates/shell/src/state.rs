@@ -6,7 +6,7 @@ use smooth_core::config::{Agents, AppsOn, Config, Hide, Island, Zone};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
-use smooth_core::groups::Cell;
+use smooth_core::groups::{Cell, Split};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
@@ -517,7 +517,7 @@ pub struct State {
     pub pin_drag: Option<PinDrag>,
     /// The tile that the open folder of Start came out of.
     pub folder_from: Rect,
-    /// The app or folder on the bar that a dragged app lies on.
+    /// The app or folder, on the bar or behind the button for more, that a dragged app lies on.
     pub onto: Option<String>,
     /// The open folder of Start.
     pub folder: Option<String>,
@@ -538,6 +538,9 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
+    /// are on another virtual desktop.
+    pub used: Vec<isize>,
     /// What Phone Link says, and its pictures.
     pub phone: Option<(smooth_core::phone::Phone, Vec<Option<Rc<Bitmap>>>)>,
     pub timer: Option<Timer>,
@@ -648,6 +651,7 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            used: vec![],
             phone: None,
             timer: None,
             tab: Tab::Notes,
@@ -811,6 +815,10 @@ impl State {
     /// The same with folders in the place of the apps that are in one.
     pub fn row_on(&self, monitor: isize) -> Vec<Cell> {
         smooth_core::groups::cells(self.tasks_on(monitor), &self.cfg.bar.app_folders)
+    }
+    /// The same where the bar has room for so many: what is on it, and what is behind the button for more.
+    pub fn split_on(&self, monitor: isize, room: usize) -> Split {
+        smooth_core::groups::split(self.tasks_on(monitor), &self.cfg.bar.app_folders, room, &self.used)
     }
     /// What is in a folder of the bar, on one screen.
     pub fn in_folder(&self, id: &str, monitor: isize) -> Vec<Task> {
