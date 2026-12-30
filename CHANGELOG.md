@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Not yet released
+## 2026.12.4
 
 Nearly everything that is new in Smooth 0.7 by fursonek, with our glass on all of it, and one pill for the whole bar.
 
@@ -29,6 +29,7 @@ Nearly everything that is new in Smooth 0.7 by fursonek, with our glass on all o
 - Touch screens: taps, resting, dragging and scrolling, and the keyboard of Windows when you tap a field.
 - More than 20 new languages, among them Arabic and Persian from right to left. A second calendar below the days.
 - A page of the settings, or all of them, can start over.
+- A program of its own for computers with an ARM64 processor, `smooth-arm64.exe`. We have none to try it on, so tell us how it does on yours.
 
 ### Better
 
