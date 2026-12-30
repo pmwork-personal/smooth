@@ -172,7 +172,7 @@ Live glass is not free. Measured on one PC with a fast graphics card and two lar
 
 | | |
 |---|---|
-| Program file | 5.6 MB, nothing beside it |
+| Program file | 5.4 MB, nothing beside it |
 | Private memory | about 300 MB |
 | Processor, in ordinary use | about 8 % of one core |
 
