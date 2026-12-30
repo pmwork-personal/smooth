@@ -1,7 +1,7 @@
 # Smooth Glass
 
 A personal version of [Smooth](https://github.com/fursonek/smooth) by fursonek, under the same licence (GPL-3.0). It started from 0.5.0, has
-everything of the original up to 0.6.1, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
+nearly everything of the original up to 0.7.1, and goes its own way: one person's taste decides, and the aim is a replacement for Windows Explorer that feels like one thing.
 
 [DESIGN.md](DESIGN.md) says how the program works and which rules hold. This page says what is different here, why, and how to work on it.
 
@@ -12,6 +12,8 @@ everything of the original up to 0.6.1, and goes its own way: one person's taste
 - **Three zones.** Islands are dragged to the left, the middle or the right, and snap to the nearest. An outline shows where.
 - **Start pill:** Start, the date and time, the bell. What it has to say (a timer, an event, a code) comes after that. Where Start and Home are one panel, the
   three are one button as well; which part was clicked only decides whether the month is open.
+- **One pill for the whole bar** (off at first): from side to side unless you choose otherwise, around the islands, or along the edge. It is drawn like our other glass, sinks and comes back
+  as one, and the drops lie in it (`Overlay::unite`, `band_place`). The original has the strip along the edge only, with a plain blur.
 - **Pills have no dead places** above and below their buttons (`Overlay::hit`), and the Start pill none between them.
 - **Folders among the apps:** drag an app onto another, or onto a folder. A click on the folder closes the row around what is in it, with its middle
   where the folder was, so the pointer is in it already. The other pills stay where they are. A click anywhere else brings the row back. Dragged past the end of an open folder, an app is out of it again. An app in a folder is pinned. There are no folders in folders, and one
@@ -30,7 +32,7 @@ everything of the original up to 0.6.1, and goes its own way: one person's taste
 - **Show desktop** (off at first, as in the original) is an island like the others. Its place is the right end, so it is in the corner until it is dragged away
   (`Island::home`).
 - **Each screen can have its own pills.** The main screen decides, and the others follow it. The first pill that is dragged on another screen, or changed for it
-  under *Settings → Bar*, gives that screen its own arrangement: which pills, in what order, at which side. It has a button to go back.
+  under *Settings → Islands*, gives that screen its own arrangement: which pills, in what order, at which side. It has a button to go back.
 - **The volume shows next to the music**, right of the song, or in the same place without one. Start and the time stay as they are. With the bar hidden, the pill
   with the music comes out for it, alone or beside a notification. The wheel changes the volume on that pill, but not over its tray icons, and no longer on Start.
 - **The bar hides by itself on one screen and stays on another**, as set for each in the settings of the bar. A change for one never changes the others.
@@ -225,6 +227,15 @@ versions apart even if neither is late, without putting any load on the card. Wh
 
 The remote `upstream` is the original. It is looked at regularly for what is worth taking over, and for nothing else. That comes over by merging `upstream/main`. Clashes are most likely in the bar, Start,
 quick settings and the updater.
+
+0.7.1 came over in stages on 29 December 2026. Left out of it, because ours has something of its own there or it does not go with it:
+
+- the bar at the left or the right edge of the screen; our Start pill, the music and the liquid glass only know a lying one;
+- what the pill shows at rest, as Start, the date and the bell are always in it;
+- folders and dragging in its Start, the list of all apps with letters, where Start opens and how large it is;
+- its panel for the tray icons, its search with Everything (we have that already), and the choice of a program for folders, which is with Lens and Explorer;
+- islands that are only switched off for a screen, as each screen can have an arrangement of its own here;
+- the slider for the tint of the glass.
 
 ## Open
 

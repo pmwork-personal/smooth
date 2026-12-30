@@ -1,27 +1,45 @@
-All pins
+A click on the music opens only the player instead of the quick settings
+A fast file manager with the same glass, made from Arke
 All tray icons on the bar
+Along the edge
 Always here, whatever opens folders
-Lens is gone, but Windows still asked for it
-Lens is not on this computer, so Explorer does it
+Around the islands
 As long as none are pinned. Then the others wait behind an arrow
+Automatic keeps every movement smooth
 Based on Smooth by fursonek, with a look and features of its own.
+Best
 Clear all
 Copying your folders from Windows
 Drag islands to the left, the middle or the right of the bar. They go to the nearest of the three.
 Everything is on the bar
+Everything lies on one piece of glass
 Everywhere in Windows
 Explorer steps in when Lens does not answer
 Find them with
-Folder
 Folders
 Folders open in Explorer again
-Games
+Folders you open from here open in it
 Folders: {}
+From side to side
+Games
+Get Lens
 Glass behind Lens
-Graphics card
+Glass effects
 In all of Windows, not only here
+It changes while none of its windows is open
+It could not be fetched
+It installs itself…
+It is on this computer already
 Its Start opens for a moment
 Its Start opens for a moment. Folders made here stay
+Its installer did not finish
+Lens for files and folders
+Lens in the accent colour
+Lens is gone, but Windows still asked for it
+Lens is here
+Lens is not on this computer, so Explorer does it
+Like the main screen
+Like the main screen, until you change something here or drag an island on its bar.
 More icons
 Move to {}
 Music and status
@@ -31,61 +49,42 @@ New ones arrive here without a banner
 Not installed, so Windows does it
 Not running, so Windows does it
 Not while Lens is pure black or solid: nothing shines through then
+Off, what is behind is only blurred
 On all disks it knows
+On its way:
+On the bar of
 One panel for both, on screens with room for it
+One pill for the whole bar
+One switch for both. Without it, banners show here while Windows keeps its own back
 Only here, until you switch it on in Lens too
 Open Windows Explorer
 Open and rename
 Open folders with
 Opens with the network and sound icons
+Panels
 Phone Link
 Pins and folders of Windows
 Pins copied from Windows
 Player in quick settings
 Processor and memory
+Quality
+Shape of the pill
+Simple
 Start and notifications together
+Start and time
 Switch off “Open folders in Lens” in Lens
 Switch on “Search this PC” in Lens
 Take out of the folder
 The folders could not be read. Try again under Start and search in the settings.
 The glass of the bar, behind its windows
 The one of Windows. New ones wait quietly in the home panel
+The other screens follow this one, except for those with their own arrangement.
+This screen has its own arrangement
 Together with Windows
-One switch for both. Without it, banners show here while Windows keeps its own back
 Ungroup
+Which islands, and where
 Windows Explorer
 Windows does not let its “Do not disturb” be changed
 Windows does not tell what is pinned
 Windows tools
 Your phone next to Start, as Phone Link shows it there
-Which islands, and where
-On the bar of
-Main screen
-Screen {}
-This screen has its own arrangement
-Like the main screen
-Like the main screen, until you change something here or drag an island on its bar.
-The other screens follow this one, except for those with their own arrangement.
-Start and time
-Left
-Middle
-Right
-Lens for files and folders
-Lens in the accent colour
-Lens is here
-A fast file manager with the same glass, made from Arke
-Folders you open from here open in it
-Get Lens
-Install
-It changes while none of its windows is open
-It could not be fetched
-It installs itself…
-It is on this computer already
-Its installer did not finish
-On its way:
-Automatic keeps every movement smooth
-Best
-Quality
-Simple
-Glass effects
-Off, what is behind is only blurred

@@ -40,8 +40,11 @@ pub enum Backdrop {
 
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    /// None at all, if nobody wants one.
+    shadow: Option<CompositionNineGridBrush>,
+    shadow_reach: f32,
+    /// How far down it falls; less than nothing is up.
+    shadow_drop: f32,
     /// Strongest at the edge of the glass and gone a little way in.
     edge: CompositionNineGridBrush,
     clear: Option<Clear>,
@@ -79,8 +82,9 @@ const SHADE: f32 = 0.5;
 
 impl GlassStyle {
     /// `pictures`: what is behind the window, live. With it the edge of the glass is clear, and bends what is there.
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, pictures: Option<[Picture; 2]>) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
+    /// `up`: the shadow falls upwards.
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), up: bool, pictures: Option<[Picture; 2]>) -> Result<GlassStyle> {
+        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
         let nine = |n: u32, inset: f32, px: Vec<u8>| -> Result<CompositionNineGridBrush> {
@@ -92,7 +96,7 @@ impl GlassStyle {
             nine.SetSource(layer.brush())?;
             Ok(nine)
         };
-        let shadow = nine(n, inset, shadow_pixels(n, reach, corner, strength))?;
+        let shadow = if strength > 0.0 { Some(nine(n, inset, shadow_pixels(n, reach, corner, strength))?) } else { None };
         let m = (corner * 2.0) as u32 + 2;
         let edge = nine(m, corner, edge_pixels(m, corner, (11.0 * scale).round()))?;
         let clear = match pictures {
@@ -108,7 +112,8 @@ impl GlassStyle {
             }
             None => None,
         };
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, edge, clear })
+        let drop = (reach * 0.18).round();
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: if up { -drop } else { drop }, edge, clear })
     }
 }
 
@@ -189,6 +194,8 @@ pub struct Glass {
     edge: SpriteVisual,
     /// The clear glass under the frost.
     clear: ContainerVisual,
+    /// Hardly a trace of white, and only while the glass is drawn anew.
+    veil: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Light of its own along the edge.
@@ -204,6 +211,8 @@ pub struct Glass {
     lit: Cell<bool>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
+    /// On the strip behind the bar, without glass of its own.
+    lies: Cell<bool>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -287,7 +296,10 @@ impl Glass {
         look.Children()?.InsertAtTop(&made[0])?;
         made[0].Children()?.InsertAtTop(&clear)?;
         let (backdrop, panel, tint, edge) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for (v, to) in [(&backdrop, &made[0]), (&panel, &made[0]), (&tint, &look), (&edge, &made[1])] {
+        let veil = c.CreateSpriteVisual()?;
+        veil.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 1, R: 255, G: 255, B: 255 })?)?;
+        veil.SetOpacity(0.0)?;
+        for (v, to) in [(&backdrop, &made[0]), (&panel, &made[0]), (&tint, &look), (&veil, &look), (&edge, &made[1])] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             to.Children()?.InsertAtTop(v)?;
@@ -303,7 +315,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -325,6 +337,7 @@ impl Glass {
             tint,
             edge,
             clear,
+            veil,
             shadow,
             rim,
             glow: RefCell::new(None),
@@ -336,6 +349,7 @@ impl Glass {
             lit: Cell::new(true),
             visible: Cell::new(false),
             pressed: Cell::new(false),
+            lies: Cell::new(false),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             level: Cell::new(false),
@@ -593,13 +607,16 @@ impl Glass {
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
         for (at, v) in RIM {
-            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(p.rim.alpha(p.rim.a * v)))?)?;
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(p.rim.0.alpha(p.rim.0.a * if p.edge.is_some() { 1.0 } else { v })))?)?;
         }
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        line.SetStrokeBrush(&rim)?;
+        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
 
-        self.shadow.SetBrush(&s.shadow)?;
+        let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
+        self.shadow.SetBrush(shadow)?;
         let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {}, 0)", r - s.shadow_drop)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
@@ -814,6 +831,22 @@ impl Glass {
         self.fade_until.set(None);
         self.root.SetIsVisible(false)
     }
+    /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of
+    /// it changes, even one that was made while other glass was open.
+    pub fn freshen(&self) -> Result<()> {
+        fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
+    }
+    /// Only what is in it can be seen, because it lies on glass that is there for several.
+    pub fn lie(&self, on: bool, time: Duration) -> Result<()> {
+        if self.lies.replace(on) == on {
+            return Ok(());
+        }
+        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+    }
+    pub fn lies(&self) -> bool {
+        self.lies.get()
+    }
     /// Give way a little under the finger.
     pub fn press(&self, down: bool, on: Option<Spring>) -> Result<()> {
         if self.pressed.replace(down) == down {
@@ -850,10 +883,21 @@ impl Glass {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
+        self.fade_out(time)?;
+        zoom(&self.root, None, 0.96, time)
+    }
+    /// Appear in place. On its way out it turns around where it is.
+    pub fn fade_in(&self, time: Duration) -> Result<()> {
+        let from = (!self.leaving()).then_some(0.0);
+        self.visible.set(true);
+        self.fade_until.set(None);
+        self.root.SetIsVisible(true)?;
+        fade(&self.root, from, 1.0, time, Duration::ZERO)
+    }
+    pub fn fade_out(&self, time: Duration) -> Result<()> {
         self.visible.set(false);
         self.fade_until.set(Some(Instant::now() + time));
-        fade(&self.root, None, 0.0, time, Duration::ZERO)?;
-        zoom(&self.root, None, 0.96, time)
+        fade(&self.root, None, 0.0, time, Duration::ZERO)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
@@ -890,6 +934,13 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
 }
 
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    fade_by(ease, v, from, to, time, delay)
+}
+/// Stays in sight for most of the time, for what should be seen leaving.
+pub fn fade_late(v: &impl Interface, to: f32, time: Duration, delay: Duration) -> Result<()> {
+    fade_by(|c| c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.85, Y: 1.0 }), v, None, to, time, delay)
+}
+fn fade_by(ease: impl Fn(&Compositor) -> Result<CubicBezierEasingFunction>, v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
     if time.is_zero() {
         v.SetOpacity(to)?;
@@ -939,6 +990,10 @@ pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
 /// Send one number of something to a value: on a spring that starts from where it is, as fast as it
 /// moves, or from `from`; without a spring at once. It sets out `after` a while.
 pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
+    go_at(o, name, from, to, on, after, None)
+}
+/// The same with a speed of its own to set out with.
+pub fn go_at(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration, speed: Option<f32>) -> Result<()> {
     let o: CompositionObject = o.cast()?;
     let c = o.Compositor()?;
     // A spring without a way to go would not even start, and leave everything as it is.
@@ -951,6 +1006,9 @@ pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Op
     a.SetFinalValue(&single(to)?)?;
     if let Some(f) = from {
         a.SetInitialValue(&single(f)?)?;
+    }
+    if let Some(v) = speed {
+        a.SetInitialVelocity(v)?;
     }
     if !after.is_zero() {
         a.SetDelayTime(span(after))?;

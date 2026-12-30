@@ -23,11 +23,8 @@ const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
-pub fn pinned(st: &State) -> Vec<String> {
-    match &st.cfg.bar.start_pins {
-        Some(p) => p.clone(),
-        None => st.pins().to_vec(),
-    }
+pub fn pinned(st: &State) -> &[String] {
+    st.cfg.bar.start_pins.as_deref().unwrap_or_else(|| st.pins())
 }
 /// Whether that is one of the user's, and not one among all apps.
 fn own(st: &State, f: &Folder) -> bool {
@@ -35,7 +32,7 @@ fn own(st: &State, f: &Folder) -> bool {
 }
 /// A change to what is pinned.
 pub fn arrange(st: &State, f: impl Fn(&mut Vec<String>, &mut Vec<Folder>) + 'static) -> Act {
-    let now = pinned(st);
+    let now = pinned(st).to_vec();
     Act::Set(Rc::new(move |c| c.bar.arrange(&now, &f)))
 }
 /// What the menu of an app says about folders.
@@ -100,20 +97,30 @@ pub fn draw(ui: &mut Ui) {
     let all = 30.0 + pinned(st).len().div_ceil(cols).max(1) as f32 * TILE + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 } + listed_height(st, cols);
     ui.out.body = Some((a, all));
 
-    let me = foot.cut_left(260.0);
+    // From the right. The first one behind a menu, so that no single click turns the computer off.
+    let mut buttons =
+        vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
+    if st.cfg.search.places {
+        // By the names Windows has for them, wherever they are.
+        buttons.extend(
+            [(g::PICTURE, tr("Pictures"), "shell:My Pictures"), (g::DOWNLOAD, tr("Downloads"), "shell:Downloads"), (g::FILE, tr("Documents"), "shell:Personal")]
+                .map(|(gl, l, at)| (gl, l, Act::Url(at.into()))),
+        );
+    }
+    let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    ui.p.fill(pic, 15.0, c.accent);
-    let name = if st.user.is_empty() { &st.cfg.general.name } else { &st.user };
-    let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-    ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
+    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
+        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
+        None => {
+            ui.p.fill(pic, 15.0, c.accent);
+            let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+            ui.center(&initial, pic, 13.5, 600, c.on_accent);
+        }
+    }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
     ui.spot(me.inset(-ROOM, -1.0), tr("Account settings"), 19.0, Act::Url("ms-settings:yourinfo".into()));
-    for (gl, l, act) in [
-        // Behind a menu, so that no single click turns the computer off.
-        (g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))),
-        (g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
-        (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-    ] {
+    for (gl, l, act) in buttons {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
@@ -147,8 +154,7 @@ fn folder(ui: &mut Ui, q: Rect, f: &Folder, bare: bool) {
     let b = rect(q.cx() - 22.0, q.y + 5.0, 44.0, 44.0);
     ui.slab(b, 13.0, Slab::Rest);
     for (n, id) in f.apps.iter().take(4).enumerate() {
-        let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s);
-        ui.picture(&IconRef::App(key.clone()), rect(b.x + 4.0 + (n % 2) as f32 * 19.0, b.y + 4.0 + (n / 2) as f32 * 19.0, 17.0, 17.0));
+        ui.picture(&IconRef::App(id.clone()), rect(b.x + 4.0 + (n % 2) as f32 * 19.0, b.y + 4.0 + (n / 2) as f32 * 19.0, 17.0, 17.0));
     }
     label(ui, q, &f.name);
 }
@@ -165,8 +171,7 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, pin: bool, bare: bool) {
     if bare {
         return;
     }
-    let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 7.0, 40.0, 40.0));
+    ui.picture(&IconRef::App(id.into()), rect(q.cx() - 20.0, q.y + 7.0, 40.0, 40.0));
     label(ui, q, &name);
 }
 
@@ -176,7 +181,7 @@ pub fn body(ui: &mut Ui) {
     let cols = columns(a.w);
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let moves = moving(st, None);
-    let pins = moves.map_or_else(|| pinned(st), |d| d.list.clone());
+    let pins = moves.map_or_else(|| pinned(st).to_vec(), |d| d.list.clone());
     if pins.is_empty() {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
@@ -279,7 +284,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
-        ui.p.fill(k, 6.0, c.track);
+        ui.plate(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;

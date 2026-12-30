@@ -39,7 +39,7 @@ pub fn install(mut part: impl FnMut(f32)) -> std::result::Result<(), Wrong> {
         return Err(Wrong::Unsigned);
     }
     // In a folder that nobody but this account may write to, under a name nobody knows before.
-    let dir = util::data_dir().join(format!("lens-{:x}", util::started(std::process::id()) ^ util::now() as u64));
+    let dir = util::data_dir().join(format!("lens-{:x}", util::born(std::process::id()) ^ util::now() as u64));
     let file = dir.join(&setup.file);
     let ready = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, &bytes));
     // What will run is what was checked.

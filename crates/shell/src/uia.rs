@@ -73,26 +73,26 @@ fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
 }
 
-// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
+// Numbers for places: the surface, which scrolled part it is in if any, and which one in it.
 const GROUP: usize = 0x7ffff;
-/// Marks the second list. Nothing has that many places.
-const SIDE: usize = 0x20000;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
         Slot::Fold => 4,
-        Slot::Bar(i) => 5 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
+        Slot::Note => 5,
+        Slot::Bar(i) => 6 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
-    let (body, n) = match p {
+    let (part, n) = match p {
         Place::Chrome(n) => (0, n),
-        Place::Body(n) => (1, n),
-        Place::Side(n) => (1, n | SIDE),
+        Place::Side(n) => (1, n),
+        Place::Body(n) => (2, n),
+        Place::Day(n) => (3, n),
     };
-    surface_no(s) << 20 | body << 19 | (n & 0x3ffff)
+    surface_no(s) << 20 | part << 18 | (n & 0x3ffff)
 }
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
@@ -100,13 +100,15 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         2 => Slot::Sheet,
         3 => Slot::Pop,
         4 => Slot::Fold,
-        n => Slot::Bar(*Island::ALL.get(n.checked_sub(5)?)?),
+        5 => Slot::Note,
+        n => Slot::Bar(*Island::ALL.get(n.checked_sub(6)?)?),
     };
     let n = id & 0x3ffff;
-    let place = match (id >> 19 & 1 == 1, n & SIDE != 0) {
-        (false, _) => Place::Chrome(n),
-        (true, false) => Place::Body(n),
-        (true, true) => Place::Side(n & !SIDE),
+    let place = match id >> 18 & 3 {
+        3 => Place::Day(n),
+        2 => Place::Body(n),
+        1 => Place::Side(n),
+        _ => Place::Chrome(n),
     };
     Some((slot, place))
 }
@@ -115,7 +117,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
 pub fn publish(a: &App) {
     let all = a.screens.iter().map(|s| {
         let mut out = Snap { origin: (s.m.x, s.m.y), ..Default::default() };
-        let slots = [Slot::Menu, Slot::Fold, Slot::Sheet, Slot::Pop].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+        let slots = [Slot::Menu, Slot::Fold, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
         for slot in slots {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
@@ -132,7 +134,7 @@ pub fn publish(a: &App) {
                 if field.is_some() && field == a.st.field {
                     out.focus = id;
                 }
-                let hidden = !f.page.in_view(p);
+                let hidden = !f.page.in_view(p, r);
                 out.nodes.push(Node {
                     id,
                     parent: group,
@@ -178,7 +180,7 @@ pub fn announce(a: &App, text: &str) {
         }
     }
 }
-fn listening() -> bool {
+pub fn listening() -> bool {
     unsafe { UiaClientsAreListening().as_bool() }
 }
 /// The keyboard is somewhere else now.
@@ -322,7 +324,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             (UIA_InvokePatternId, Some(Role::Button | Role::Radio(_))) => IInvokeProvider::from(self.again()).cast(),
             (UIA_TogglePatternId, Some(Role::Toggle(_))) => IToggleProvider::from(self.again()).cast(),
             (UIA_SelectionItemPatternId, Some(Role::Radio(_))) => ISelectionItemProvider::from(self.again()).cast(),
-            (UIA_RangeValuePatternId, Some(Role::Slider)) => IRangeValueProvider::from(self.again()).cast(),
+            (UIA_RangeValuePatternId, Some(Role::Slider | Role::Progress)) => IRangeValueProvider::from(self.again()).cast(),
             (UIA_ValuePatternId, Some(Role::Field)) => IValueProvider::from(self.again()).cast(),
             _ => nothing(),
         }
@@ -338,6 +340,7 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Some(Role::Toggle(_)) => UIA_CheckBoxControlTypeId,
                     Some(Role::Radio(_)) => UIA_RadioButtonControlTypeId,
                     Some(Role::Slider) => UIA_SliderControlTypeId,
+                    Some(Role::Progress) => UIA_ProgressBarControlTypeId,
                     Some(Role::Field) => UIA_EditControlTypeId,
                 }
                 .0,
@@ -437,7 +440,7 @@ impl IRangeValueProvider_Impl for Item_Impl {
         self.get(|n| (n.value as f64 * 100.0).round())
     }
     fn IsReadOnly(&self) -> Result<BOOL> {
-        Ok(false.into())
+        self.get(|n| BOOL::from(n.role == Some(Role::Progress)))
     }
     fn Maximum(&self) -> Result<f64> {
         Ok(100.0)
@@ -470,9 +473,10 @@ mod tests {
     use super::*;
     #[test]
     fn numbers_lead_back_to_places() {
-        let slots = [Slot::Menu, Slot::Fold, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
+        let slots = [Slot::Menu, Slot::Fold, Slot::Sheet, Slot::Pop, Slot::Note].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
-            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Side(0), Place::Side(900)] {
+            let ours = [Place::Side(0), Place::Side(900)];
+            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::Day(0), Place::Day(12)].into_iter().chain(ours) {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }

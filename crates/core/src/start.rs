@@ -172,7 +172,7 @@ pub fn known(found: &[Shortcut], apps: &[(&str, &str, &str)]) -> Vec<String> {
         let named = || apps.iter().find(|a| !stem.is_empty() && a.2.eq_ignore_ascii_case(stem)).map(|a| a.0.to_string());
         match apps.iter().find(|a| a.0.eq_ignore_ascii_case(&s.id)) {
             Some(a) => a.0.to_string(),
-            None => named().or_else(|| tasks::mend(std::slice::from_ref(&s.id), std::slice::from_ref(s), &pairs).pop()).unwrap_or_default(),
+            None => named().or_else(|| tasks::mend(std::slice::from_ref(&s.id), std::slice::from_ref(s), &pairs, &[]).pop()).unwrap_or_default(),
         }
     };
     found.iter().map(one).collect()

@@ -9,7 +9,9 @@ pub fn split(keys: &[String], pins: &[String], order: &[String], all: bool) -> (
     if pins.is_empty() && all {
         return (vec![], loose);
     }
-    (loose, pins.iter().filter_map(|p| keys.iter().position(|k| k == p)).collect())
+    // A program may have more than one icon that cannot be told apart.
+    let all = |p: &String| keys.iter().enumerate().filter(|(_, k)| *k == p).map(|(i, _)| i).collect::<Vec<_>>();
+    (loose, pins.iter().flat_map(all).collect())
 }
 
 /// The same with one of them somewhere else: on the bar or not, and how many come before it there.

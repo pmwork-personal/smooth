@@ -245,7 +245,7 @@ impl Pane {
         let glass = Glass::new(gfx, (w, h))?;
         root.Children()?.InsertAtTop(&glass.root)?;
         glass.set_anchor(0.0, 0.0)?;
-        glass.style(&GlassStyle::new(gfx, Backdrop::Live, k, 0.0, Some(behind.pictures()))?, pal)?;
+        glass.style(&GlassStyle::new(gfx, Backdrop::Live, k, (0.0, 1.0), false, Some(behind.pictures()))?, pal)?;
         glass.flat()?;
         liquid.dress(pal.accent, !pal.dark);
         self.made = Some(Made { screen: screen.id, most: (w, h), scale: k, glass, liquid, behind, root, _target: target });

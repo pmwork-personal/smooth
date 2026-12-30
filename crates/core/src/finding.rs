@@ -2,9 +2,9 @@
 use serde_json::{json, Value};
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.
-const OF_NO_USE: [&str; 2] = [r"\AppData\", r"\Start Menu\"];
-/// The same on whole disks, where Windows and those who write programs have millions of files.
-const NOISE: [&str; 5] = [r"\$Recycle.Bin\", r"\node_modules\", r"\.git\", r":\Windows\", r":\ProgramData\"];
+const OF_NO_USE: [&str; 5] = [r"\appdata\", r"\start menu\", r"\node_modules\", r"\.git\", r"\__pycache__\"];
+/// The same on whole disks, where Windows has millions of files.
+const NOISE: [&str; 3] = [r"\$recycle.bin\", r":\windows\", r":\programdata\"];
 
 /// How many to ask for, so that enough are left of them.
 pub const MANY: u32 = 80;
@@ -23,15 +23,13 @@ impl Found {
 }
 
 pub fn of_use(path: &str) -> bool {
-    !OF_NO_USE.iter().any(|p| path.contains(p))
+    let path = path.to_ascii_lowercase();
+    !path.is_empty() && !OF_NO_USE.iter().any(|p| path.contains(p))
 }
 /// The best of them, in the order they came: first those whose name begins with what was typed.
 pub fn best(found: Vec<Found>, query: &str, max: usize) -> Vec<Found> {
     let q = query.trim().to_lowercase();
-    let quiet = |p: &str| {
-        let p = p.to_lowercase();
-        !OF_NO_USE.iter().chain(&NOISE).any(|n| p.contains(&n.to_lowercase()))
-    };
+    let quiet = |p: &str| of_use(p) && !NOISE.iter().any(|n| p.to_ascii_lowercase().contains(n));
     let (mut first, rest): (Vec<_>, Vec<_>) = found.into_iter().filter(|f| quiet(&f.path)).partition(|f| f.name.to_lowercase().starts_with(&q));
     first.extend(rest);
     first.truncate(max);
@@ -158,7 +156,7 @@ mod tests {
         let b = everything::question("a \"b", 7);
         assert_eq!((&b[..4], &b[16..20]), (&7u32.to_le_bytes()[..], &MANY.to_le_bytes()[..]));
         let text = String::from_utf16(&b[28..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()).unwrap();
-        assert!(text.starts_with("a \"b\" !\"\\AppData\\\" ") && text.ends_with("\"\0"));
+        assert!(text.starts_with("a \"b\" !\"\\appdata\\\" ") && text.ends_with("\"\0"));
     }
     #[test]
     fn arke_is_understood() {

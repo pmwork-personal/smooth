@@ -51,6 +51,16 @@ pub fn is(path: &str) -> bool {
     (path.contains(":\\") || path.starts_with(r"\\")) && Path::new(path).is_dir()
 }
 
+/// Where the folders are that Windows has a name for, such as `shell:Downloads`. By that name only Explorer would open them.
+pub fn real(path: &str) -> Option<String> {
+    let id = match path {
+        "shell:Personal" => &FOLDERID_Documents,
+        "shell:Downloads" => &FOLDERID_Downloads,
+        "shell:My Pictures" => &FOLDERID_Pictures,
+        _ => return None,
+    };
+    Some(crate::apps::known_dir(id)?.to_string_lossy().into_owned())
+}
 /// Open a folder. `true` if folders had to be given back to Explorer for it.
 pub fn open(path: &str, arke: bool) -> bool {
     if arke && by_arke(path, None) {
@@ -70,13 +80,13 @@ pub fn reveal(path: &str, arke: bool) -> bool {
         return false;
     }
     let mended = mend();
-    util::run("explorer.exe", &format!("/select,\"{path}\""), false);
+    util::run(&util::explorer(), &format!("/select,\"{path}\""), false);
     mended
 }
 /// The Explorer of Windows, whoever else opens folders.
 pub fn windows_explorer() {
     if !explorer(THIS_PC) {
-        util::run("explorer.exe", "", false);
+        util::run(&util::explorer(), "", false);
     }
 }
 

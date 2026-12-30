@@ -1,14 +1,15 @@
 # Where this version is, and what comes next
 
-As of 28 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
+As of 29 December 2026. [FORK.md](FORK.md) says what is different and where it is in the code, [DESIGN.md](DESIGN.md) which rules hold. This page is about the
 work itself: what has been done lately, what is known not to be finished, and the next steps. Bring it up to date with every larger change.
 
 ## Where we are
 
-Everything of the original up to 0.6.1 is in, and on top of that, newest first:
+The original is in up to 0.7.1, except for what [FORK.md](FORK.md) lists as left out, and on top of that, newest first:
 
 | Change | State |
 |---|---|
+| Everything of 0.7.1 that goes with ours, and one pill for the whole bar | New in daily use. Touch, right-to-left languages and ARM64 were not tried on a real device |
 | Glass that adjusts itself to the graphics card and is drawn once per refresh, less work everywhere else, a switch for the effects | New in daily use. On a small chip it was only tried with one that is pretended |
 | The tray icon of the NVIDIA settings answers from the start | New. Seen from one of its two services only |
 | Liquid glass everywhere, in both themes, and a drop that glides over the bar | In daily use |

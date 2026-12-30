@@ -855,6 +855,8 @@ impl Liquid {
             g.bare(Some((PANEL.0 * k, PANEL.1 * k)))?;
             if let Some(p) = self.pills.iter().find(|p| p.root == g.root) {
                 p.things.SetIsVisible(all[i].1)?;
+                // One that lies on another has no glass, and must not show that of the other a second time.
+                p.sheet.SetIsVisible(!g.lies())?;
             }
         }
         let moves = all.iter().filter(|p| p.2).map(|(g, ..)| (g.moves(), lane(&self.pills, Some(g)).unwrap_or(0))).map(|((shape, anchor, swell), lane)| (shape, anchor, swell, lane)).collect();
