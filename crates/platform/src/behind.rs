@@ -30,11 +30,17 @@ pub fn shown(h: HWND) -> Option<Sides> {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
             return None;
         }
-        let (mut r, mut cloaked) = (RECT::default(), 0u32);
+        let mut r = RECT::default();
         DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).ok()?;
-        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
-        (cloaked == 0 && r.right > r.left && r.bottom > r.top).then_some((r.left, r.top, r.right, r.bottom))
+        (!unseen(h) && r.right > r.left && r.bottom > r.top).then_some((r.left, r.top, r.right, r.bottom))
     }
+}
+/// To Windows it is shown, but nobody sees it: it is on another desktop, or entirely see-through, as the taskbar is while ours is there.
+/// A live picture of such a window shows it all the same.
+fn unseen(h: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let _ = unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4) };
+    cloaked != 0 || crate::taskbar::is_clear(h)
 }
 fn look(area: Sides, under: Option<HWND>) -> Vec<Place> {
     struct Look {
@@ -69,9 +75,7 @@ fn look(area: Sides, under: Option<HWND>) -> Vec<Place> {
             if !meets(at, look.area) {
                 return true.into();
             }
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
-            if cloaked != 0 {
+            if unseen(h) {
                 return true.into();
             }
             look.found.push((id(h), at));
@@ -228,6 +232,22 @@ fn start(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_that_is_entirely_see_through_is_not_behind_the_glass() {
+        unsafe {
+            // Off every screen, so nobody sees it come and go.
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, -32000, -32000, 40, 20, None, None, None, None).unwrap();
+            let clear = |a| SetLayeredWindowAttributes(h, COLORREF(0), a, LWA_ALPHA).unwrap();
+            clear(255);
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            assert!(shown(h).is_some());
+            clear(0);
+            assert!(IsWindowVisible(h).as_bool() && shown(h).is_none());
+            clear(1);
+            assert!(shown(h).is_some());
+            DestroyWindow(h).unwrap();
+        }
+    }
     #[test]
     fn what_is_behind_a_place() {
         let bar = (100, 900, 900, 1000);
