@@ -65,6 +65,17 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+/// Which window of an app is in front, as a click on its icon has to know it. `now` is what Windows says at that moment, the window and the one it
+/// belongs to; nothing while one of ours has the keyboard. Only then what was noted last counts: it can be a moment old, and a
+/// window would be put away that somebody wants to see.
+pub fn in_front(windows: &[isize], now: Option<(isize, isize)>, noted: isize) -> Option<usize> {
+    let is = |h: isize| windows.iter().position(|w| *w == h);
+    match now {
+        Some((window, owner)) => is(window).or_else(|| is(owner)),
+        None => is(noted),
+    }
+}
+
 /// The window of a player to bring forward: the one that names the song, as a browser does for the page in front, or else any.
 pub fn playing(song: &str, windows: &[(isize, &str)], active: isize) -> Option<isize> {
     let song = song.trim().to_lowercase();
@@ -421,6 +432,18 @@ pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_click_on_an_app_goes_by_the_window_that_is_in_front_now() {
+        let app = [10, 11];
+        // Noted as in front, but Alt+Tab has brought another program: it has to come, not to go away.
+        assert_eq!(in_front(&app, Some((50, 50)), 10), None);
+        // It is there, but that has not been noted yet.
+        assert_eq!(in_front(&app, Some((11, 11)), 50), Some(1));
+        // A dialog of it is in front.
+        assert_eq!(in_front(&app, Some((12, 10)), 50), Some(0));
+        // A panel of ours has the keyboard.
+        assert_eq!((in_front(&app, None, 11), in_front(&app, None, 50)), (Some(1), None));
+    }
     #[test]
     fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {
         let windows = [1, 2, 3];

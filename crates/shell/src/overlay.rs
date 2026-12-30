@@ -211,11 +211,18 @@ pub enum Slot {
 
 /// How often to ask again for the same strip. Explorer may have its reasons, and asking moves maximised windows.
 const STRIP_TRIES: u8 = 5;
+/// After those only every so many looks, which is about once a minute. Never again would leave maximised windows under the bar for good.
+const STRIP_REST: u8 = 30;
 
-/// Whether to ask Explorer for the strip once more. It gets a few tries, and all of them again once the strip has held.
+/// Whether to ask Explorer for the strip once more. It gets a few tries, then one now and then, and all of them again once the
+/// strip has held.
 fn ask_again(tries: &mut u8, lost: bool) -> bool {
-    *tries = if lost { tries.saturating_add(1) } else { 0 };
-    lost && *tries <= STRIP_TRIES
+    *tries = match *tries {
+        _ if !lost => 0,
+        n if n >= STRIP_TRIES + STRIP_REST => STRIP_TRIES + 1,
+        n => n + 1,
+    };
+    lost && (*tries <= STRIP_TRIES || *tries == STRIP_TRIES + STRIP_REST)
 }
 
 pub struct Overlay {
@@ -2205,11 +2212,13 @@ mod tests {
         assert_eq!(pixels(icon, 1.0, (32700, 0)), None, "never at the other end of the desktop");
     }
     #[test]
-    fn a_lost_strip_is_asked_for_a_few_times_only() {
+    fn a_lost_strip_is_asked_for_a_few_times_and_then_seldom() {
         let mut tries = 0;
         assert!(!ask_again(&mut tries, false));
-        let asked = (0..600).filter(|_| ask_again(&mut tries, true)).count();
-        assert_eq!(asked, STRIP_TRIES as usize);
+        let asked: Vec<usize> = (1..=600).filter(|_| ask_again(&mut tries, true)).collect();
+        let (few, rest) = (STRIP_TRIES as usize, STRIP_REST as usize);
+        assert_eq!(asked[..few], [1, 2, 3, 4, 5]);
+        assert!(asked[few..].iter().enumerate().all(|(i, at)| *at == few + (i + 1) * rest) && asked.len() == few + (600 - few) / rest, "{asked:?}");
         // It is back, so the next loss is a new one.
         assert!(!ask_again(&mut tries, false));
         assert!(ask_again(&mut tries, true));

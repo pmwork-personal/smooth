@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Not yet released
+
+Fixes for the bar.
+
+### Fixed
+
+- The taskbar of Windows and its icons no longer show through under the bar, and it no longer gets in the way of clicks there. That came with 2026.12.4.
+- After Alt+Tab, one click on an app should be enough to bring it to the front.
+- If Windows takes the space of the bar away, so that maximised windows go under it, Smooth keeps asking for it instead of giving up.
+
 ## 2026.12.4
 
 Nearly everything that is new in Smooth 0.7 by fursonek, with our glass on all of it, and one pill for the whole bar.

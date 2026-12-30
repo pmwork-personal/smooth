@@ -276,7 +276,7 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                self.call_forward(h);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
@@ -838,7 +838,9 @@ impl App {
     }
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize]) {
-        let front = w.iter().position(|h| *h == self.st.active);
+        let now = wins::foreground();
+        let known = now != 0 && !self.run.hands_off && !self.screens.iter().any(|s| s.input == now);
+        let front = smooth_core::tasks::in_front(w, known.then(|| (now, wins::root_owner(now))), self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
@@ -850,14 +852,20 @@ impl App {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                self.call_forward(*w.last().unwrap());
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
+                self.call_forward(w[0]);
             }
         }
+    }
+    /// Bring a window to the front, and see to it that it gets there: Windows now and then lets such a wish drop without a word.
+    pub fn call_forward(&mut self, h: isize) {
+        self.fetched = Some((h, wins::foreground()));
+        wins::activate(h);
+        self.later(Tick::Fetched, 250);
     }
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
     fn tell(&mut self, aumid: String, app: &str, click: Click) {
@@ -917,7 +925,7 @@ impl App {
         };
         self.close(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
-        wins::activate(w);
+        self.call_forward(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

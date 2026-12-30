@@ -236,6 +236,8 @@ quick settings and the updater.
 - its panel for the tray icons, its search with Everything (we have that already), and the choice of a program for folders, which is with Lens and Explorer;
 - islands that are only switched off for a screen, as each screen can have an arrangement of its own here;
 - the slider for the tint of the glass.
+- **The taskbar of Windows stays shown, only see-through** (e1ae5e1, for programs that change the keyboard layout): it came along at first and is out again. It
+  slid in at the edge, and its icons were in our glass. Here it is hidden, as before.
 
 ## Open
 

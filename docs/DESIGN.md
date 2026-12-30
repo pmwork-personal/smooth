@@ -357,9 +357,11 @@ goes, and a screenshot that nobody took flies back into the pill.
 
 ## Taskbar
 
-1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and makes its windows entirely see-through, which
-   lets the mouse through as well. While the file exists there is something to put back. To Windows they stay windows that are shown: without
-   one, programs that change the keyboard layout stop working. A property on each window says what was done and what it was like before.
+1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and hides its windows. While the file
+   exists there is something to put back. The windows are made see-through as well, because Explorer shows them again now and then, and
+   they would flash before they are hidden again. A property on each window says so and what it was like before. The original only makes
+   them see-through since 0.7, for programs that change the keyboard layout (Alt SwitchER, Mahou) and want a taskbar that is shown. But
+   one that is shown still slides in at the edge, comes to the front, and is in the live pictures of our glass.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes. After a crash it starts Smooth again, but not when it

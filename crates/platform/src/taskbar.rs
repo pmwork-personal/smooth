@@ -171,9 +171,8 @@ const CLEAR: PCWSTR = w!("Smooth.Clear");
 const WAS_PLAIN: isize = 1;
 const WAS_LAYERED: isize = 2;
 
-/// Out of sight: a window that is entirely see-through also lets the mouse through. To Windows it stays a window that is shown, and it has to.
-/// Programs that change the keyboard layout stop working without a taskbar, and Explorer has nothing to show again.
-/// Waits for Explorer.
+/// Explorer shows its taskbars again now and then, such as when a game loses the screen. They are hidden again at once,
+/// but a frame or two of them would be seen, unless they are see-through as well. Waits for Explorer.
 fn clear(h: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -199,23 +198,21 @@ fn clear(h: HWND) {
 pub(crate) fn is_clear(h: HWND) -> bool {
     alpha(h) == Some(0)
 }
-/// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.
+/// Every taskbar goes: at once, and see-through as soon as Explorer has answered. It is not enough that it is see-through: one that is
+/// shown still slides in at the edge, comes to the front, and is in the live pictures of our glass.
 fn clear_all() {
     for h in explorer_bars() {
         cover_one(h);
         clear(h);
-        if is_clear(h) && !unsafe { IsWindowVisible(h) }.as_bool() {
-            let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
-        }
     }
 }
 /// Not waiting: if Explorer hangs, the bar must not hang with it.
 fn cover_one(h: HWND) -> bool {
-    let seen = !is_clear(h) && unsafe { IsWindowVisible(h) }.as_bool();
-    if seen {
+    let shown = unsafe { IsWindowVisible(h) }.as_bool();
+    if shown {
         let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
     }
-    seen
+    shown
 }
 fn alpha(h: HWND) -> Option<u8> {
     let (mut a, mut how) = (255, LAYERED_WINDOW_ATTRIBUTES_FLAGS(0));
@@ -260,7 +257,7 @@ pub fn hide() {
         clear_all();
     });
 }
-/// Hide what Explorer has made anew, such as the taskbar of another screen.
+/// Hide what Explorer has shown again or made anew, such as the taskbar of another screen.
 pub fn cover() {
     if RETURNED.load(SeqCst) || !hidden() {
         return;
@@ -481,6 +478,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(!calm(Duration::from_secs(600)), "only just");
+    }
+    #[test]
+    fn a_taskbar_that_is_only_see_through_is_hidden_all_the_same() {
+        unsafe {
+            // Off every screen, so nobody sees it come and go.
+            let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let h = CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, -32000, -32000, 40, 20, None, None, None, None).unwrap();
+            clear(h);
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            assert!(is_clear(h) && IsWindowVisible(h).as_bool());
+            assert!(cover_one(h));
+            let until = Instant::now() + Duration::from_secs(5);
+            let mut m = MSG::default();
+            while IsWindowVisible(h).as_bool() {
+                assert!(Instant::now() < until);
+                if PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            assert!(!cover_one(h), "nothing left to hide");
+            DestroyWindow(h).unwrap();
+        }
     }
     #[test]
     fn a_window_made_clear_can_be_put_back() {

@@ -35,7 +35,8 @@ pub fn shown(h: HWND) -> Option<Sides> {
         (!unseen(h) && r.right > r.left && r.bottom > r.top).then_some((r.left, r.top, r.right, r.bottom))
     }
 }
-/// To Windows it is shown, but nobody sees it: it is on another desktop, or entirely see-through, as the taskbar is while ours is there.
+/// To Windows it is shown, but nobody sees it: it is on another desktop, or entirely see-through, as the taskbar is
+/// when Explorer shows it for a moment while ours is there.
 /// A live picture of such a window shows it all the same.
 fn unseen(h: HWND) -> bool {
     let mut cloaked = 0u32;

@@ -152,6 +152,8 @@ pub enum Tick {
     Start,
     /// Has a program done something about the click on its message?
     Answer,
+    /// Has the window that was asked for come to the front?
+    Fetched,
 }
 
 struct TrayMenu {
@@ -301,6 +303,8 @@ pub struct App {
     agents: [AgentsOf; Maker::ALL.len()],
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
+    /// The window that was asked to the front, and the one that was there before.
+    pub fetched: Option<(isize, isize)>,
     blinks: Blinks<(isize, u32)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -529,6 +533,7 @@ impl App {
             sources: vec![],
             agents: Default::default(),
             unanswered: None,
+            fetched: None,
             blinks: Default::default(),
             hover: None,
             edge: None,
@@ -1302,6 +1307,12 @@ impl App {
             Tick::Answer => {
                 if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
                     self.bring_any(&id);
+                }
+            }
+            Tick::Fetched => {
+                // Whatever else is in front by now was wanted there.
+                if let Some((h, _)) = self.fetched.take().filter(|f| f.1 == wins::foreground() && f.0 != f.1 && f.0 != wins::root_owner(f.1) && wins::exists(f.0)) {
+                    wins::insist(h);
                 }
             }
             Tick::Blinks => {

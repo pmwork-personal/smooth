@@ -316,6 +316,10 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+/// The way Alt+Tab goes, for when Windows did not do what `activate` asked for.
+pub fn insist(h: isize) {
+    unsafe { SwitchToThisWindow(GetLastActivePopup(hwnd(h)), true) };
+}
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
     // Bring its open dialog, if there is one.
