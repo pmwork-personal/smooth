@@ -23,6 +23,7 @@ use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -318,12 +319,60 @@ pub fn activate(h: isize) {
 }
 /// The way Alt+Tab goes, for when Windows did not do what `activate` asked for.
 pub fn insist(h: isize) {
-    unsafe { SwitchToThisWindow(GetLastActivePopup(hwnd(h)), true) };
+    unsafe { SwitchToThisWindow(speaker(hwnd(h)), true) };
 }
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
-    // Bring its open dialog, if there is one.
-    crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+    crate::util::foreground(speaker(hwnd(h)));
+}
+/// Who takes the keyboard for a window: its open dialog, if there is one. The last one used may be long hidden, and some programs
+/// have helpers nobody sees: asked to the front, those would leave everything as it is.
+fn speaker(w: HWND) -> HWND {
+    unsafe {
+        // While a dialog has to be answered first, the window itself takes no input.
+        let waits = !IsWindowEnabled(w).as_bool();
+        let last = GetLastActivePopup(w);
+        if last != w && speaks(last, waits) {
+            return last;
+        }
+        waits.then(|| GetWindow(w, GW_ENABLEDPOPUP).ok()).flatten().filter(|p| *p != w && speaks(*p, true)).unwrap_or(w)
+    }
+}
+/// `asked`: whether its window waits for an answer. Otherwise tools do not count, nor does what has a place of its own in the bar.
+fn speaks(popup: HWND, asked: bool) -> bool {
+    unsafe {
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(popup, GWL_EXSTYLE) as u32);
+        let apart = ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_APPWINDOW) || IsIconic(popup).as_bool();
+        let there = IsWindowVisible(popup).as_bool() && IsWindowEnabled(popup).as_bool() && !cloaked(popup);
+        there && !ex.contains(WS_EX_NOACTIVATE) && !click_through(ex) && (asked || !apart)
+    }
+}
+
+/// Does the window of another app lie over this one? Those that are kept above all others do not count. Windows can give a window the
+/// keyboard and leave it where it was, under the one from before.
+pub fn covered(h: isize) -> bool {
+    covered_by(h, |other| stays(id(other)))
+}
+fn covered_by(h: isize, counts: impl Fn(HWND) -> bool) -> bool {
+    let w = hwnd(h);
+    let pinned = |h: HWND| WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+    let Some(mine) = seen(w).filter(|_| !pinned(w) && !minimized(h)) else { return false };
+    let family = root_owner(h);
+    let higher = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDPREV).ok() };
+    // The order can change while we walk through it. Above the first pinned one there are only others of its kind.
+    let mut above = std::iter::successors(higher(&w), higher).take(1000).take_while(|o| !pinned(*o));
+    above.any(|o| unsafe { !IsIconic(o).as_bool() } && root_owner(id(o)) != family && counts(o) && seen(o).is_some_and(|r| overlap(mine, r)))
+}
+/// Windows side by side may share a few pixels.
+fn overlap(a: RECT, b: RECT) -> bool {
+    const EDGE: i32 = 8;
+    a.right.min(b.right) - a.left.max(b.left) > EDGE && a.bottom.min(b.bottom) - a.top.max(b.top) > EDGE
+}
+/// Put a window on top of the others, with its dialogs, and leave the keyboard where it is.
+pub fn lift(h: isize) {
+    // Some programs hold on to their place when they are told about this. One that hangs must not hold us up.
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS;
+    let _ = unsafe { SetWindowPos(hwnd(h), Some(HWND_TOP), 0, 0, 0, 0, how) };
 }
 
 /// Move what is maximised to the room there is now, for each screen: its number, the old room and the new one. Windows does that by
@@ -1152,6 +1201,58 @@ mod tests {
         assert!(is_scaler(r"C:\SteamLibrary\steamapps\common\Lossless Scaling\LosslessScaling.exe") && is_scaler(r"d:\losslessscaling.exe"));
         for other in [r"C:\Discord\Discord.exe", r"C:\Games\FakeLosslessScaling.exe", ""] {
             assert!(!is_scaler(other), "{other}");
+        }
+    }
+    #[test]
+    fn a_window_under_another_one_is_lifted() {
+        unsafe {
+            // Far off the screen and not in the bar.
+            let make = |x| {
+                let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP | WS_VISIBLE, x, -32000, 40, 40, None, None, None, None).unwrap()
+            };
+            let (under, beside, over) = (make(-32000), make(-31964), make(-31990));
+            let top = |h: HWND| SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            top(over);
+            top(beside);
+            let ours = |by: HWND| move |h: HWND| h == by;
+            assert!(covered_by(id(under), ours(over)));
+            assert!(!covered_by(id(under), ours(beside)), "side by side");
+            assert!(!covered_by(id(over), ours(under)));
+            assert!(!covered(id(under)), "tools are no window of an app");
+            let before = foreground();
+            lift(id(under));
+            assert!(!covered_by(id(under), ours(over)) && covered_by(id(over), ours(under)));
+            assert_ne!(foreground(), id(under), "the keyboard stays where it is, which was {before}");
+            // One that is kept above all others is meant to be there.
+            SetWindowPos(over, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).unwrap();
+            assert!(!covered_by(id(under), ours(over)));
+            for h in [under, beside, over] {
+                DestroyWindow(h).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn only_a_dialog_that_can_be_answered_speaks_for_its_window() {
+        unsafe {
+            let make = |owner| CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, -32000, -32000, 40, 40, owner, None, None, None).unwrap();
+            let owner = make(None);
+            let popup = make(Some(owner));
+            let style = |ex: WINDOW_EX_STYLE| SetWindowLongW(popup, GWL_EXSTYLE, ex.0 as i32);
+            style(WINDOW_EX_STYLE(0));
+            assert!(!speaks(popup, false) && !speaks(popup, true), "hidden");
+            let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
+            assert!(speaks(popup, false));
+            for ex in [WS_EX_TOOLWINDOW, WS_EX_APPWINDOW] {
+                style(ex);
+                assert!(!speaks(popup, false) && speaks(popup, true), "only while its window waits for it");
+            }
+            for ex in [WS_EX_NOACTIVATE, WS_EX_TRANSPARENT | WS_EX_LAYERED] {
+                style(ex);
+                assert!(!speaks(popup, false) && !speaks(popup, true));
+            }
+            assert_eq!(speaker(owner), owner);
+            DestroyWindow(owner).unwrap();
         }
     }
     #[test]

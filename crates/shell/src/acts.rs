@@ -1,5 +1,5 @@
 //! Doing what was asked for.
-use crate::app::{App, Tick};
+use crate::app::{App, Fetched, Tick};
 use crate::jobs::{self, Msg};
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
@@ -13,6 +13,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::{self, Help, Stand};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, start, Rect};
 use smooth_platform::{apps, audio, clipboard, desks, folders, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
@@ -77,6 +78,7 @@ impl App {
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
+        self.fetched = None;
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
@@ -84,6 +86,7 @@ impl App {
     /// Does something with the virtual desktops, or says that Windows did not take it.
     fn at_desks(&mut self, done: impl FnOnce() -> bool) {
         self.close(false);
+        self.fetched = None;
         if !self.run.hands_off && !done() {
             self.say(tr("Virtual desktops"), tr("That did not work"));
         }
@@ -838,11 +841,19 @@ impl App {
     }
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize]) {
+        // What is put away now must not be brought back for an earlier click.
+        self.fetched = None;
         let now = wins::foreground();
         let known = now != 0 && !self.run.hands_off && !self.screens.iter().any(|s| s.input == now);
         let front = smooth_core::tasks::in_front(w, known.then(|| (now, wins::root_owner(now))), self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
         match front.filter(|_| !away) {
+            // It has the keyboard, but another window lies over it: whoever clicks wants to see it.
+            Some(i) if wins::covered(w[i]) => {
+                self.close(false);
+                self.poke(id, Poke::Hop(STEP));
+                self.call_forward(w[i]);
+            }
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
@@ -861,11 +872,33 @@ impl App {
             }
         }
     }
-    /// Bring a window to the front, and see to it that it gets there: Windows now and then lets such a wish drop without a word.
+    /// Bring a window to the front, and see to it that it gets there: Windows now and then lets such a wish drop without a word, or
+    /// gives it the keyboard and leaves it under the others.
     pub fn call_forward(&mut self, h: isize) {
-        self.fetched = Some((h, wins::foreground()));
+        self.fetched = Some(Fetched { window: h, before: wins::foreground(), since: Instant::now(), look: 0 });
         wins::activate(h);
-        self.later(Tick::Fetched, 250);
+        self.later(Tick::Fetched, tasks::LOOKS[0]);
+    }
+    /// One look at whether it got there.
+    pub fn see_to_it(&mut self) {
+        let Some(f) = self.fetched.take().filter(|f| wins::exists(f.window)) else { return };
+        let h = f.window;
+        let stand = match wins::foreground() {
+            0 => Stand::Between,
+            now if now == h || wins::root_owner(now) == h => Stand::Front { covered: wins::covered(h) },
+            now if now == f.before => Stand::Before,
+            _ => Stand::Other,
+        };
+        match tasks::help(f.look, stand) {
+            Help::Wait => {}
+            Help::Lift => wins::lift(h),
+            Help::Insist => wins::insist(h),
+            Help::Stop => return,
+        }
+        if let Some(ms) = tasks::LOOKS.get(f.look + 1) {
+            self.at(Tick::Fetched, f.since + Duration::from_millis(*ms));
+            self.fetched = Some(Fetched { look: f.look + 1, ..f });
+        }
     }
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
     fn tell(&mut self, aumid: String, app: &str, click: Click) {

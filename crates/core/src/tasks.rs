@@ -76,6 +76,43 @@ pub fn in_front(windows: &[isize], now: Option<(isize, isize)>, noted: isize) ->
     }
 }
 
+/// How things stand a moment after a window was asked to the front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stand {
+    /// It has the keyboard. Windows can leave it under the window of another app all the same.
+    Front { covered: bool },
+    /// The window from before still has the keyboard.
+    Before,
+    /// Nobody has it, while it goes from one to the other.
+    Between,
+    /// Something else came to the front, and was wanted there.
+    Other,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Help {
+    Wait,
+    /// Put it on top, without a word to its program.
+    Lift,
+    /// Switch to it the way Alt+Tab does.
+    Insist,
+    Stop,
+}
+/// When to look whether a window that was asked for is in front, in milliseconds after the click.
+pub const LOOKS: [u64; 3] = [60, 250, 500];
+/// What to do about it at look number `look`. The program needs time to answer, so the strong way comes late and only once for each reason.
+pub fn help(look: usize, stand: Stand) -> Help {
+    let last = look + 1 >= LOOKS.len();
+    match stand {
+        Stand::Other => Help::Stop,
+        // Windows lets nobody move the windows of an administrator, but lets us switch to them.
+        Stand::Front { covered: true } if last => Help::Insist,
+        Stand::Front { covered: true } => Help::Lift,
+        Stand::Before if look == 1 => Help::Insist,
+        _ if last => Help::Stop,
+        _ => Help::Wait,
+    }
+}
+
 /// The window of a player to bring forward: the one that names the song, as a browser does for the page in front, or else any.
 pub fn playing(song: &str, windows: &[(isize, &str)], active: isize) -> Option<isize> {
     let song = song.trim().to_lowercase();
@@ -443,6 +480,15 @@ mod tests {
         assert_eq!(in_front(&app, Some((12, 10)), 50), Some(0));
         // A panel of ours has the keyboard.
         assert_eq!((in_front(&app, None, 11), in_front(&app, None, 50)), (Some(1), None));
+    }
+    #[test]
+    fn a_window_that_was_asked_for_ends_up_on_top() {
+        let all = |s: Stand| [0, 1, 2].map(|look| help(look, s));
+        assert_eq!(all(Stand::Front { covered: false }), [Help::Wait, Help::Wait, Help::Stop]);
+        assert_eq!(all(Stand::Front { covered: true }), [Help::Lift, Help::Lift, Help::Insist], "it has the keyboard and lies under another one");
+        assert_eq!(all(Stand::Before), [Help::Wait, Help::Insist, Help::Stop], "Windows did nothing at all");
+        assert_eq!(all(Stand::Between), [Help::Wait, Help::Wait, Help::Stop]);
+        assert_eq!(all(Stand::Other), [Help::Stop; 3], "somebody clicked elsewhere");
     }
     #[test]
     fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {

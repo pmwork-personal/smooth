@@ -47,6 +47,9 @@ nearly everything of the original up to 0.7.1, and goes its own way: one person'
   icons of a pill. An invisible window takes it (`win::guard`). Not for previews, the settings and the switcher, and not over a video in full screen on
   another screen.
 - A bar that hides stays one second after something of it was closed (`overlay::Stay`).
+- **One click brings a window on top.** Windows can give a window the keyboard and leave it under the one from before. So Smooth looks three times in
+  the half second after a click, and lifts it if it has to (`tasks::help`, `App::see_to_it`). An app that is covered comes up instead of being put
+  away. The idea comes from a proposal by Aluokaking to the original (fursonek/smooth 1994); the code is our own.
 
 ### Panels
 

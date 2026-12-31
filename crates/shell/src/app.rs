@@ -268,6 +268,16 @@ pub struct Run {
     pub screens: u32,
 }
 
+/// A window that was asked to the front.
+pub struct Fetched {
+    pub window: isize,
+    /// The one that was there until then.
+    pub before: isize,
+    pub since: Instant,
+    /// How often we have looked whether it got there.
+    pub look: usize,
+}
+
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -303,8 +313,8 @@ pub struct App {
     agents: [AgentsOf; Maker::ALL.len()],
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
-    /// The window that was asked to the front, and the one that was there before.
-    pub fetched: Option<(isize, isize)>,
+    /// The window that was asked to the front last.
+    pub fetched: Option<Fetched>,
     blinks: Blinks<(isize, u32)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
@@ -1309,12 +1319,7 @@ impl App {
                     self.bring_any(&id);
                 }
             }
-            Tick::Fetched => {
-                // Whatever else is in front by now was wanted there.
-                if let Some((h, _)) = self.fetched.take().filter(|f| f.1 == wins::foreground() && f.0 != f.1 && f.0 != wins::root_owner(f.1) && wins::exists(f.0)) {
-                    wins::insist(h);
-                }
-            }
+            Tick::Fetched => self.see_to_it(),
             Tick::Blinks => {
                 if self.blinks.rest(Instant::now()) {
                     self.after(Tick::Blinks, REST.as_millis() as u64);
