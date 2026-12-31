@@ -3,12 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Not yet released
+## 2026.12.6
+
+A fix for clicks on the bar, for everybody.
 
 ### Fixed
 
-- One click on an app brings its window on top of the others. Windows sometimes gave it the keyboard and left it behind the window from before; the next click then put it away, and only the third one showed it.
-- An app with a hidden helper window comes to the front as well, instead of nothing happening.
+- One click on an app should now be enough to bring its window on top. Windows can give it the keyboard and leave it behind the window from before; the next click then put it away, and only the third one showed it.
+- Apps with a hidden helper window should come to the front as well, instead of nothing happening.
 
 ## 2026.12.5
 
